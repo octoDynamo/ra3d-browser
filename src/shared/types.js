@@ -9,6 +9,7 @@
 export const CARD_W = 320;
 export const CARD_H = 200;
 export const GAP = 40;
+export const THUMB_W = 320;
 
 export const KEEP_MIN = 2;
 export const KEEP_MAX = 30;
