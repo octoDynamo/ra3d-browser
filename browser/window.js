@@ -12,7 +12,7 @@
 // userChrome.css hides things only while the root element has the ra3d attribute. If
 // toolbar() ever breaks after a LibreWolf update, the attribute goes away and the normal
 // toolbar comes back, so the browser stays usable.
-/* global gBrowser, gNavToolbox, gInitialPages, FirefoxViewHandler, ctrlTab, WebExtensionPolicy */
+/* global gBrowser, gNavToolbox, gURLBar, gInitialPages, FirefoxViewHandler, ctrlTab, WebExtensionPolicy */
 'use strict';
 
 {
@@ -26,7 +26,8 @@
   const REACH = 10; // px below the toolbar that still count as being on it
 
   function toolbar() {
-    const panels = new Set(); // menus and panels that belong to the toolbar
+    const panels = new Set(); // open menus and panels that belong to the toolbar
+    const others = new Set(); // and those of the page
     let menubar = false;
     let over = false; // the mouse is on the toolbar, or on the edge that calls it
     let ignored = false; // a click on the edge was meant for the page
@@ -35,10 +36,8 @@
     let timer = 0;
 
     const shown = () => root.hasAttribute('ra3d-toolbar');
-    const inUse = () =>
-      menubar ||
-      gNavToolbox.contains(document.activeElement) ||
-      [...panels].some((p) => p.state === 'open' || p.state === 'showing');
+    const anyOpen = (popups) => [...popups].some((p) => p.state === 'open' || p.state === 'showing');
+    const inUse = () => menubar || gNavToolbox.contains(document.activeElement) || anyOpen(panels);
 
     function go(show, delay) {
       if (show === goal && delay) return; // already so, or on its way
@@ -48,8 +47,9 @@
       else apply();
     }
     function apply() {
-      // Moving the page between press and release would break the click.
-      if (!goal && pressed) timer = setTimeout(apply, 100);
+      // Moving the page between press and release would break the click, and an open drop-down
+      // list would stay behind.
+      if (!goal && (pressed || anyOpen(others))) timer = setTimeout(apply, 100);
       else root.toggleAttribute('ra3d-toolbar', goal);
     }
     function update() {
@@ -93,11 +93,20 @@
     gNavToolbox.addEventListener('DOMMenuBarActive', () => ((menubar = true), update()));
     gNavToolbox.addEventListener('DOMMenuBarInactive', () => ((menubar = false), update()));
 
+    // Firefox remembers for every page whether its address bar was in use, and goes back to it on
+    // return: the toolbar would come out uncalled. An empty new tab asks for it, and gets it.
+    gBrowser.tabContainer.addEventListener('TabSelect', ({ target }) => {
+      if (gURLBar.focused && !gURLBar.getBrowserState(target.linkedBrowser).urlbarFocused) gURLBar.blur();
+    });
+
     // Permission prompts, downloads and menus hang from a toolbar button, so it has to be
     // there before they open. An icon without an open panel is no reason to show anything.
     addEventListener('popupshowing', ({ composedTarget: popup }) => {
       if (popup.localName === 'tooltip') return;
-      if (![popup, popup.anchorNode, popup.triggerNode].some((node) => gNavToolbox.contains(node))) return;
+      if (![popup, popup.anchorNode, popup.triggerNode].some((node) => gNavToolbox.contains(node))) {
+        others.add(popup);
+        return;
+      }
       panels.add(popup);
       if (!shown()) {
         root.setAttribute('ra3d-instant', ''); // a panel is placed once, so no sliding now
@@ -105,7 +114,10 @@
       }
       update();
     }, true);
-    addEventListener('popuphidden', ({ composedTarget: popup }) => void (panels.delete(popup) && update()), true);
+    addEventListener('popuphidden', ({ composedTarget: popup }) => {
+      others.delete(popup);
+      if (panels.delete(popup)) update();
+    }, true);
 
     let height = 0;
     new ResizeObserver(([entry]) => {
@@ -159,21 +171,34 @@
       return mapTab && tab.selected && tab !== mapTab ? mapTab : _findTabToBlurTo.call(this, tab, exclude);
     };
     // ...also when it was the last one. Firefox does not count hidden tabs and would open a
-    // blank page, so the map is an ordinary tab for as long as the closing takes.
-    gBrowser.removeTab = function (tab, options) {
-      if (!mapTab || tab === mapTab) return removeTab.call(this, tab, options);
-      const was = mapTab;
-      FirefoxViewHandler.tab = null;
-      was.removeAttribute('hidden');
+    // blank page, so the map is an ordinary tab for as long as the closing takes. Except while
+    // the page asks "Leave?": that can take minutes, and the map can be used meanwhile.
+    let ordinary = false;
+    function mapIsOrdinary(value, run) {
+      const set = (now) => {
+        ordinary = now;
+        if (!mapTab) return;
+        FirefoxViewHandler.tab = now ? null : mapTab;
+        if (now) mapTab.removeAttribute('hidden');
+        else mapTab.setAttribute('hidden', 'true');
+        gBrowser.tabContainer._invalidateCachedVisibleTabs();
+      };
+      const before = ordinary;
+      set(value);
       try {
-        return removeTab.call(this, tab, options);
+        return run();
       } finally {
-        if (mapTab === was) {
-          FirefoxViewHandler.tab = was;
-          was.setAttribute('hidden', 'true');
-          this.tabContainer._invalidateCachedVisibleTabs();
-        }
+        set(before);
       }
+    }
+    gBrowser.removeTab = function (tab, options) {
+      if (tab === mapTab) return removeTab.call(this, tab, options);
+      return mapIsOrdinary(true, () => removeTab.call(this, tab, options));
+    };
+    const { prototype } = customElements.get('browser');
+    const { permitUnload } = prototype; // asks, and returns when there is an answer
+    prototype.permitUnload = function (...args) {
+      return mapIsOrdinary(false, () => permitUnload.apply(this, args));
     };
     // Ctrl+W on the map has no page to close.
     gBrowser.removeCurrentTab = function (options) {
@@ -207,11 +232,29 @@
   // them on. And Ctrl+Shift+Space contains Space, which presses the button that was clicked
   // last: "Buy" would be pressed again. Reserved keys, like Ctrl+T, never reach the page.
   function hotkeys() {
-    const reserve = () => {
-      for (const key of document.querySelectorAll(`#${KEYS} > key`)) key.setAttribute('reserved', 'true');
-    };
+    const keys = () => [...document.querySelectorAll(`#${KEYS} > key`)];
+    const reserve = () => keys().forEach((key) => key.setAttribute('reserved', 'true'));
     new MutationObserver(reserve).observe(root, { childList: true }); // made anew when a hotkey is changed
     reserve();
+
+    // That does not cover what Firefox itself shows: its settings, the print preview, question
+    // boxes. There Space would open a list, or answer "Leave this page?" with "Leave". Those run
+    // in this process, so here the key can be taken before they get it.
+    const isFor = (key, { keyCode, ctrlKey, altKey, shiftKey }) => {
+      const modifiers = key.getAttribute('modifiers') ?? '';
+      return KeyEvent[`DOM_${key.getAttribute('keycode')}`] === keyCode &&
+        ctrlKey === modifiers.includes('accel') &&
+        altKey === modifiers.includes('alt') &&
+        shiftKey === modifiers.includes('shift');
+    };
+    addEventListener('keydown', (event) => {
+      if (event.defaultPrevented || event.composedTarget.isRemoteBrowser) return;
+      const key = keys().find((k) => isFor(k, event));
+      if (!key) return;
+      event.preventDefault();
+      event.stopPropagation();
+      key.doCommand();
+    }, { capture: true, mozSystemGroup: true }); // the group in which lists and buttons listen
   }
 
   // --- Signs of life ---------------------------------------------------------------
