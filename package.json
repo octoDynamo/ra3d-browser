@@ -1,6 +1,6 @@
 {
   "name": "ra3d",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "A browser with no tab bar: pages fill the window, a hotkey zooms out to a map of them.",
   "type": "module",

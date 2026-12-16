@@ -26,10 +26,11 @@ const server = http.createServer((req, res) => {
     <h1>Page ${n}</h1>
     <p><a id="new" href="/${n + 100}" target="_blank">New page</a> <a id="same" href="/${n + 200}">Same page</a>
     <p><button id="where" onclick="navigator.geolocation.getCurrentPosition(() => {}, () => {})">Where am I?</button>
-    <button id="ask" onclick="confirm('Really?')">Ask</button> <button id="buy" onclick="bought = (window.bought ?? 0) + 1">Buy</button>
+    <button id="ask" onclick="confirm('Really?')">Ask</button> <select id="list"><option>One<option>Two</select> <button id="buy" onclick="bought = (window.bought ?? 0) + 1">Buy</button>
     <p><textarea id="text"></textarea>
     ${req.url.endsWith('popup') ? '<script>open("/999")</script>' : ''}
     ${req.url.endsWith('greedy') ? '<script>addEventListener("keydown", (e) => e.preventDefault(), true)</script>' : ''}
+    ${req.url.endsWith('asks') ? '<script>addEventListener("beforeunload", (e) => e.preventDefault())</script>' : ''}
     ${req.url.endsWith('canvas') ? '<script>const c = document.createElement("canvas"); c.getContext("2d"); c.toDataURL()</script>' : ''}
     <script src="chrome://ra3d/content/window.js" onload="leaked = true"></script>`);
 });
@@ -123,10 +124,20 @@ async function toMap() {
   await until('the map', onMap);
   await still();
 }
+const select = (n) => b.chrome(
+  `gBrowser.selectedTab = gBrowser.tabs.find((t) => t.linkedBrowser.currentURI.spec === args[0]); gBrowser.selectedBrowser.focus()`, site(n));
 async function toPage(n) {
-  await b.chrome(`gBrowser.selectedTab = gBrowser.tabs.find((t) => t.linkedBrowser.currentURI.spec === args[0]); gBrowser.selectedBrowser.focus()`, site(n));
+  await select(n);
   await sleep(400);
 }
+/** Firefox's address bar mixes up letters that come at machine speed, so this one is typed like a person does. */
+async function address(n) {
+  await press(CTRL, 'l'); await sleep(200);
+  for (const c of site(n)) { await type(c); await sleep(15); }
+  await sleep(100); await press(ENTER);
+}
+/** Is one of Firefox's question boxes open on the page in front? */
+const asked = () => b.chrome('return gBrowser.getTabDialogBox(gBrowser.selectedBrowser).getContentDialogManager()._dialogs.length === 1');
 
 const cards = async () => Object.values((await inMap(`return (await browser.storage.local.get('layout')).layout`)).cards);
 const cardOf = async (n) => (await cards()).find((c) => c.url === site(n));
@@ -188,6 +199,20 @@ try {
     await press(CTRL, 'l'); await isOut();
     await press(ESC); await press(ESC); await parked();
   });
+  await check('used before the map, it does not come back with the page', async () => {
+    await press(CTRL, 'l'); await isOut();
+    await toMap(); await hotkey(); await isAt(1); await sleep(800);
+    assert.equal((await toolbar()).out, false);
+  });
+  await check('the page does not slide away under an open list', async () => {
+    await mouse([700, 0]); await isOut();
+    const [x, y] = await middle(FRONT, '#list');
+    await click([x, y + (await toolbar()).height]);
+    await until('the list', () => b.chrome(`return document.getElementById('ContentSelectDropdownPopup')?.state === 'open'`));
+    await sleep(900);
+    assert.ok((await toolbar()).out, 'the list is left behind');
+    await press(ESC); await parked();
+  });
   await check('a question of the site shows the toolbar until it is answered', async () => {
     await click(await middle(FRONT, '#where'));
     await until('the question', () => b.chrome(`return PopupNotifications.panel.state === 'open'`)); await isOut();
@@ -201,9 +226,8 @@ try {
     await b.chrome('gBrowser.removeCurrentTab()'); await toPage(1);
   });
   await check('a button pressed without the mouse is not the mouse on the edge', async () => {
-    await click(await middle(FRONT, '#ask'));
+    await click(await middle(FRONT, '#ask')); await until('the question', asked);
     const dialogs = 'gBrowser.getTabDialogBox(gBrowser.selectedBrowser).getContentDialogManager()._dialogs';
-    await until('the dialog', () => b.chrome(`return ${dialogs}.length === 1`));
     await until('it is closed', () => b.chrome(`
       ${dialogs}[0]?._frame.contentDocument?.querySelector('dialog')?.getButton('cancel').click();
       return ${dialogs}.length === 0`)); // its buttons take a second to work
@@ -242,6 +266,13 @@ try {
     assert.equal(await inPage(`(t) => t.linkedBrowser.currentURI.spec.endsWith('greedy')`, 'return bought'), 1);
     await toPage('1greedy'); await press(CTRL, 'w'); await toPage(3);
   });
+  await check('nor does it answer a question that is open', async () => {
+    await toPage(1); await click(await middle(FRONT, '#ask')); await until('the question', asked); await sleep(1500);
+    await hotkey(); await until('the map', onMap); await still();
+    await hotkey(); await isAt(1);
+    assert.ok(await asked(), 'the hotkey has answered it');
+    await press(ESC); await until('it is answered', async () => !(await asked())); await toPage(3);
+  });
   await check('two quick presses go there and back', async () => {
     await hotkey(); await sleep(90); await hotkey();
     await sleep(1200); await isAt(3); await still();
@@ -249,6 +280,16 @@ try {
   await check('the hotkey wakes a background script that was stopped', async () => {
     await b.chrome(`await WebExtensionPolicy.getByID('ra3d@ra3d.local').extension.terminateBackground({ disableResetIdleForTest: true })`);
     await hotkey(); await until('the map', onMap); await still();
+  });
+  await check('the page shown last is known, also after a busy moment', async () => {
+    await inMap(`setTimeout(() => { const end = Date.now() + 700; while (Date.now() < end); })`);
+    await press(CTRL, 't'); await sleep(100); // leaving an empty page takes the script longer
+    await select(2); await sleep(40); await select(3); await sleep(1500);
+    assert.equal(await inMap(`
+      const { windowId } = await browser.tabs.getCurrent();
+      const [id] = Object.values(await browser.storage.session.get('last:' + windowId));
+      return (await browser.tabs.get(id)).title`), 'Page 3');
+    await toMap();
   });
   await check('a dragged card stays where it is dropped', async () => {
     const before = await cardOf(2);
@@ -287,6 +328,27 @@ try {
     await toMap(); const place = await onCard(2);
     await hotkey(); await isAt(3); await still(); await mouse(place);
     await hotkey(); await until('the map', onMap); await mouse('down', 'up'); await isAt(2);
+  });
+  await check('or presses the button that ends up there', async () => {
+    await toMap(); const place = await middle(MAP, '#new-page');
+    await hotkey(); await isAt(2); await mouse(place);
+    await hotkey(); await until('the map', onMap); await mouse('down', 'up');
+    await until('the palette', async () => (await palette()).open);
+    await press(ESC);
+  });
+  await check('Ctrl+F finds a page by its title, also outside the view', async () => {
+    const at = await onCard(2);
+    for (let i = 0; i < 8; i++) await wheel(at, -3);
+    await sleep(600);
+    const inView = async () => {
+      const [[x, y], [width, height]] = [await onCard(1), await inMap('return [innerWidth, innerHeight]')];
+      return x > 0 && y > 0 && x < width && y < height;
+    };
+    assert.equal(await inView(), false);
+    await press(CTRL, 'f'); await until('the search field', () => b.chrome(`return document.activeElement.closest('findbar') !== null`));
+    await type('top cl'); await until('the map moves there', inView); // "Top clicked", since the second check await sleep(400); await shot('search');
+    await press(ESC); await sleep(400); await press(ENTER); await isAt(1);
+    await toMap(); await press(CTRL, '0'); await sleep(500);
   });
 
   console.log('\nOpening and closing pages');
@@ -329,7 +391,7 @@ try {
   await check('the map stays: Ctrl+W does not close it, an address does not replace it', async () => {
     await toMap(); const before = (await pages()).length;
     await press(CTRL, 'w'); await sleep(400); assert.ok(await onMap());
-    await press(CTRL, 'l'); await type(site(5)); await press(ENTER); await isAt(5);
+    await address(5); await isAt(5);
     assert.equal((await pages()).length, before + 1);
     assert.equal((await tabs()).filter((t) => t.url.endsWith('/canvas.html')).length, 1);
   });
@@ -339,6 +401,17 @@ try {
     await press(ESC); await toMap();
     await until('it is closed', async () => !(await pages()).some((url) => url.startsWith('about:')));
     assert.equal((await cards()).length, before);
+  });
+  await check('while a page asks "Leave?", the map works as always', async () => {
+    const asks = site('8asks');
+    await open(asks); await sleep(800); await click(await middle(FRONT, '#text')); await sleep(200);
+    await b.chrome('setTimeout(() => gBrowser.removeCurrentTab())'); await until('the question', asked); await sleep(1500);
+    await hotkey(); await until('the map', onMap); await still();
+    await address(6); await isAt(6); // beside the map, not in it
+    await press(CTRL, 'w'); await until('the map', onMap); await still();
+    assert.ok((await pages()).includes(asks), 'closed without an answer');
+    await toPage('8asks'); assert.ok(await asked()); await sleep(1500);
+    await press(ENTER); await until('it is closed', async () => !(await pages()).includes(asks));
   });
   await check('Delete closes the page of the chosen card', async () => {
     await toPage(5); await toMap(); await press(DELETE);
