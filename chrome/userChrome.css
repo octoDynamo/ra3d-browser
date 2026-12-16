@@ -1,0 +1,50 @@
+/* ra3d window: the page gets every pixel. The toolbar is parked just above the
+ * window and slides in when the mouse touches the top edge, or with Ctrl+L.
+ * It is moved, never display:none, because a removed address bar cannot take focus. */
+
+#navigator-toolbox {
+  position: fixed !important;
+  inset: 0 0 auto 0;
+  z-index: 100 !important;
+  transform: translateY(calc(-100% + 2px)); /* 2px stay behind to catch the mouse */
+  opacity: 0;
+  transition: transform 160ms cubic-bezier(0.2, 0, 0, 1) 80ms, opacity 100ms linear 80ms;
+}
+
+#navigator-toolbox:is(
+  :hover,
+  :focus-within,
+  :has([open], #urlbar[focused], #notification-popup-box:not([hidden]))
+) {
+  transform: none;
+  opacity: 1;
+  transition-delay: 0ms;
+}
+
+/* The map replaces all of these. */
+#TabsToolbar,
+#PersonalToolbar,
+#sidebar-box,
+#sidebar-main,
+#sidebar-launcher-splitter,
+#sidebar-splitter {
+  display: none !important;
+}
+
+/* Minimize, maximize and close lived in the tab bar; use the toolbar's own copies. */
+#nav-bar .titlebar-buttonbox-container {
+  display: flex !important;
+}
+
+/* No seam or rounded corner around the page. */
+#browser,
+#tabbrowser-tabbox,
+#tabbrowser-tabpanels,
+.browserContainer,
+.browserStack {
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  outline: 0 !important;
+  box-shadow: none !important;
+}

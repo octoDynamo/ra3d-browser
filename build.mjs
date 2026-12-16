@@ -9,7 +9,7 @@ await build({
   outdir: 'dist',
   bundle: true,
   format: 'esm',
-  target: 'firefox128',
+  target: 'firefox142',
   legalComments: 'none',
 });
 await Promise.all([
