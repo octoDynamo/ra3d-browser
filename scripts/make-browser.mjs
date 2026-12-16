@@ -1,5 +1,5 @@
 // Assembles ra3d: a private copy of LibreWolf with our name, icon, settings,
-// window style and extension. LibreWolf's own folder is only ever read.
+// window script, window style and extension. LibreWolf's own folder is only ever read.
 //
 //   npm run browser              build, then install or update ra3d
 //   npm run browser -- --shortcut   also put a shortcut on the desktop
@@ -13,8 +13,8 @@ import { ico, png } from './icon.mjs';
 import { rewriteZip } from './zip.mjs';
 
 export const ENGINE = process.env.RA3D_ENGINE ?? 'C:/Program Files/LibreWolf';
-export const APP = join(process.env.LOCALAPPDATA, 'Programs', 'ra3d');
-export const PROFILE = join(process.env.APPDATA, 'ra3d', 'profile');
+export const APP = process.env.RA3D_APP ?? join(process.env.LOCALAPPDATA, 'Programs', 'ra3d');
+export const PROFILE = process.env.RA3D_PROFILE ?? join(process.env.APPDATA, 'ra3d', 'profile');
 export const EXE = join(APP, 'ra3d.exe');
 
 // LibreWolf's updater and uninstaller would act on LibreWolf, not on this copy.
@@ -34,7 +34,8 @@ async function makeApp() {
   });
 
   const omni = join(staging, 'browser', 'omni.ja');
-  await writeFile(omni, rewriteZip(await readFile(omni), await rebrand()));
+  const added = { [WINDOW_SCRIPT]: await readFile('browser/window.js') };
+  await writeFile(omni, rewriteZip(await readFile(omni), await editInterface(), added));
 
   const cfg = join(staging, 'librewolf.cfg');
   await writeFile(cfg, (await readFile(cfg, 'utf8')) + (await readFile('browser/ra3d.cfg', 'utf8')));
@@ -62,10 +63,22 @@ async function makeApp() {
   await rm(old, { recursive: true, force: true });
 }
 
-async function rebrand() {
+// Our own chrome package. Firefox's browser package would be simpler, but websites can
+// read that one, and any site could then tell ra3d apart from other browsers.
+const WINDOW_SCRIPT = 'chrome/ra3d/content/window.js';
+const PACKAGE_LINE = 'content ra3d ra3d/content/';
+const LAST_SCRIPT = '<script src="chrome://browser/content/browser-main.js"></script>';
+
+async function editInterface() {
   const logo = await readFile('browser/icon.svg');
   const sizes = { 'about-logo.png': 192, 'about-logo@2x.png': 384, 'about-logo-private.png': 192, 'about-logo-private@2x.png': 384 };
   return (name, read) => {
+    if (name === 'chrome/chrome.manifest') return Buffer.from(`${read().toString('utf8').trimEnd()}\n${PACKAGE_LINE}\n`);
+    if (name === 'chrome/browser/content/browser/browser.xhtml') {
+      const page = read().toString('utf8');
+      if (!page.includes(LAST_SCRIPT)) throw new Error('This LibreWolf has a different browser.xhtml; LAST_SCRIPT needs an update.');
+      return Buffer.from(page.replace(LAST_SCRIPT, `${LAST_SCRIPT}\n  <script src="chrome://ra3d/content/window.js"></script>`));
+    }
     if (/branding\/brand\.(ftl|properties|dtd)$/.test(name)) {
       return Buffer.from(read().toString('utf8').replaceAll('LibreWolf', 'ra3d'));
     }
@@ -80,6 +93,9 @@ async function rebrand() {
 export async function styleProfile(profile) {
   await mkdir(join(profile, 'chrome'), { recursive: true });
   await copyFile('chrome/userChrome.css', join(profile, 'chrome', 'userChrome.css'));
+  // Firefox keeps compiled copies of its scripts here and checks only its own version, so
+  // it would go on running our old window script.
+  await rm(join(profile, 'startupCache'), { recursive: true, force: true });
 }
 
 function makeShortcut() {

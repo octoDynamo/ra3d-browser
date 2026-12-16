@@ -1,0 +1,312 @@
+// ra3d's part of the browser window itself. scripts/make-browser.mjs puts this file into
+// omni.ja and a <script> tag for it into browser.xhtml, so it runs in every window with the
+// rights of Firefox's own interface code. It does what an extension cannot:
+//
+//   toolbar()  slides the toolbar in from the top edge and moves the page down with it,
+//              so that nothing on the page is ever covered
+//   map()      gives the map tab the special place Firefox has for its "Firefox View" tab
+//   hotkeys()  keeps ra3d's hotkeys away from the page
+//   signs()    shows that a page is loading, or that one opened in the background
+//   warmUp()   gets the graphics driver ready for the first zoom
+//
+// userChrome.css hides things only while the root element has the ra3d attribute. If
+// toolbar() ever breaks after a LibreWolf update, the attribute goes away and the normal
+// toolbar comes back, so the browser stays usable.
+/* global gBrowser, gNavToolbox, gInitialPages, FirefoxViewHandler, ctrlTab, WebExtensionPolicy */
+'use strict';
+
+{
+  const root = document.documentElement;
+  const $ = (id) => document.getElementById(id);
+
+  // --- Toolbar ------------------------------------------------------------------
+
+  const DWELL = 150; // ms the mouse rests on the edge first, so passing over it does nothing
+  const LINGER = 500; // ms the toolbar stays after the mouse has left it
+  const REACH = 10; // px below the toolbar that still count as being on it
+
+  function toolbar() {
+    const panels = new Set(); // menus and panels that belong to the toolbar
+    let menubar = false;
+    let over = false; // the mouse is on the toolbar, or on the edge that calls it
+    let ignored = false; // a click on the edge was meant for the page
+    let pressed = false;
+    let goal = false; // what the toolbar is, or is about to be
+    let timer = 0;
+
+    const shown = () => root.hasAttribute('ra3d-toolbar');
+    const inUse = () =>
+      menubar ||
+      gNavToolbox.contains(document.activeElement) ||
+      [...panels].some((p) => p.state === 'open' || p.state === 'showing');
+
+    function go(show, delay) {
+      if (show === goal && delay) return; // already so, or on its way
+      goal = show;
+      clearTimeout(timer);
+      if (delay) timer = setTimeout(apply, delay);
+      else apply();
+    }
+    function apply() {
+      // Moving the page between press and release would break the click.
+      if (!goal && pressed) timer = setTimeout(apply, 100);
+      else root.toggleAttribute('ra3d-toolbar', goal);
+    }
+    function update() {
+      if (inUse()) go(true, 0);
+      else go(over, over ? DWELL : LINGER);
+    }
+
+    const { MOZ_SOURCE_KEYBOARD, MOZ_SOURCE_UNKNOWN } = MouseEvent;
+    function onMouse(event) {
+      if (event.type === 'mouseout' && event.relatedTarget) return; // moved between elements
+      // A button that was pressed without the mouse claims a click at 0, 0: on the edge.
+      if ([MOZ_SOURCE_KEYBOARD, MOZ_SOURCE_UNKNOWN].includes(event.mozInputSource)) return;
+      pressed = event.buttons !== 0;
+      // Built-in pages run in this process with their own zoom, so compare screen positions.
+      const source = event.view ?? window;
+      const scale = source === window ? 1 : source.devicePixelRatio / devicePixelRatio;
+      const y = event.screenY * scale - mozInnerScreenY;
+      const leftWindow = event.type === 'mouseout';
+      // Windows keeps the first pixels of a normal window for resizing; they count as leaving.
+      const edge = root.getAttribute('sizemode') === 'normal' ? 10 : 2;
+
+      over = shown() ? !leftWindow && y < height + REACH : y < edge;
+      if (over && leftWindow) {
+        // No event will say when the mouse goes away again, so look in and leave.
+        over = false;
+        if (!ignored && Services.focus.activeWindow === window) {
+          go(true, DWELL);
+          setTimeout(update, DWELL + 1500);
+        }
+        return;
+      }
+      if (over && pressed && !shown()) ignored = true;
+      if (!over) ignored = false;
+      over &&= !ignored && !root.hasAttribute('inDOMFullscreen');
+      update();
+    }
+    for (const type of ['mousemove', 'mousedown', 'mouseup', 'mouseout']) addEventListener(type, onMouse, true);
+
+    gNavToolbox.addEventListener('focusin', update);
+    gNavToolbox.addEventListener('focusout', () => setTimeout(update));
+    gNavToolbox.addEventListener('DOMMenuBarActive', () => ((menubar = true), update()));
+    gNavToolbox.addEventListener('DOMMenuBarInactive', () => ((menubar = false), update()));
+
+    // Permission prompts, downloads and menus hang from a toolbar button, so it has to be
+    // there before they open. An icon without an open panel is no reason to show anything.
+    addEventListener('popupshowing', ({ composedTarget: popup }) => {
+      if (popup.localName === 'tooltip') return;
+      if (![popup, popup.anchorNode, popup.triggerNode].some((node) => gNavToolbox.contains(node))) return;
+      panels.add(popup);
+      if (!shown()) {
+        root.setAttribute('ra3d-instant', ''); // a panel is placed once, so no sliding now
+        requestAnimationFrame(() => requestAnimationFrame(() => root.removeAttribute('ra3d-instant')));
+      }
+      update();
+    }, true);
+    addEventListener('popuphidden', ({ composedTarget: popup }) => void (panels.delete(popup) && update()), true);
+
+    let height = 0;
+    new ResizeObserver(([entry]) => {
+      height = entry.borderBoxSize[0].blockSize;
+      root.style.setProperty('--ra3d-toolbar', `${height}px`);
+    }).observe(gNavToolbox);
+
+    // Bars such as "this site tried to open a pop-up" live in the toolbar. Between the
+    // toolbar and the page they can be seen, and take their own space while they exist.
+    $('browser').before($('notifications-toolbar'));
+  }
+
+  // --- The map --------------------------------------------------------------------
+
+  // Firefox gives one tab per window special treatment: it stays hidden from Ctrl+Tab even
+  // while selected, typed addresses open beside it instead of replacing it, and it is not
+  // saved with the session. That tab is FirefoxViewHandler.tab; ra3d puts the map there.
+  function map() {
+    const mapUrl = () => WebExtensionPolicy.getByID('ra3d@ra3d.local')?.getURL('canvas.html');
+    let mapTab = null;
+    let page = null; // the page shown last
+
+    function adopt(tab) {
+      if (mapTab || tab.closing) return;
+      mapTab = tab;
+      FirefoxViewHandler.tab = tab;
+      gInitialPages.push(mapUrl()); // the address bar stays empty on the map
+      if (!tab.selected) gBrowser.hideTab(tab);
+      mark();
+    }
+    const mark = () => root.toggleAttribute('ra3d-map', mapTab !== null && mapTab.selected);
+
+    gBrowser.addTabsProgressListener({
+      onLocationChange(browser, progress, _request, uri) {
+        if (progress.isTopLevel && uri.spec === mapUrl()) adopt(gBrowser.getTabForBrowser(browser));
+      },
+    });
+    gBrowser.tabContainer.addEventListener('TabSelect', ({ target, detail }) => {
+      if (target !== mapTab) page = target;
+      if (mapTab && detail.previousTab === mapTab) gBrowser.hideTab(mapTab);
+      mark();
+    });
+    gBrowser.tabContainer.addEventListener('TabClose', ({ target }) => {
+      if (target === page) page = null;
+      if (target === mapTab) mapTab = FirefoxViewHandler.tab = null;
+    });
+
+    // Closing a page leads to the map...
+    const { _findTabToBlurTo, removeTab, removeCurrentTab } = gBrowser;
+    gBrowser._findTabToBlurTo = function (tab, exclude) {
+      return mapTab && tab.selected && tab !== mapTab ? mapTab : _findTabToBlurTo.call(this, tab, exclude);
+    };
+    // ...also when it was the last one. Firefox does not count hidden tabs and would open a
+    // blank page, so the map is an ordinary tab for as long as the closing takes.
+    gBrowser.removeTab = function (tab, options) {
+      if (!mapTab || tab === mapTab) return removeTab.call(this, tab, options);
+      const was = mapTab;
+      FirefoxViewHandler.tab = null;
+      was.removeAttribute('hidden');
+      try {
+        return removeTab.call(this, tab, options);
+      } finally {
+        if (mapTab === was) {
+          FirefoxViewHandler.tab = was;
+          was.setAttribute('hidden', 'true');
+          this.tabContainer._invalidateCachedVisibleTabs();
+        }
+      }
+    };
+    // Ctrl+W on the map has no page to close.
+    gBrowser.removeCurrentTab = function (options) {
+      if (this.selectedTab !== mapTab) removeCurrentTab.call(this, options);
+    };
+
+    // Ctrl+Shift+Tab asks for a list of all pages. That is what the map is.
+    const { showAllTabs } = ctrlTab;
+    ctrlTab.showAllTabs = function (...args) {
+      if (!mapTab) return showAllTabs.apply(this, args);
+      this.close();
+      gBrowser.selectedTab = mapTab;
+    };
+
+    // The map is not in the saved session. Leave it first, so that the page you were on is
+    // the one that comes back.
+    const leaveMap = () => {
+      if (mapTab?.selected && page) gBrowser.selectedTab = page;
+    };
+    addEventListener('SSWindowClosing', leaveMap);
+    const onQuit = { observe: leaveMap };
+    Services.obs.addObserver(onQuit, 'quit-application-requested');
+    addEventListener('unload', () => Services.obs.removeObserver(onQuit, 'quit-application-requested'), { once: true });
+  }
+
+  // --- Hotkeys -----------------------------------------------------------------------
+
+  const KEYS = 'ext-keyset-id-ra3d_ra3d_local'; // the element Firefox makes for an extension's hotkeys
+
+  // A page normally sees every key first. It could keep ours for itself, or be too busy to pass
+  // them on. And Ctrl+Shift+Space contains Space, which presses the button that was clicked
+  // last: "Buy" would be pressed again. Reserved keys, like Ctrl+T, never reach the page.
+  function hotkeys() {
+    const reserve = () => {
+      for (const key of document.querySelectorAll(`#${KEYS} > key`)) key.setAttribute('reserved', 'true');
+    };
+    new MutationObserver(reserve).observe(root, { childList: true }); // made anew when a hotkey is changed
+    reserve();
+  }
+
+  // --- Signs of life ---------------------------------------------------------------
+
+  // Without a tab bar nothing else says that a click worked.
+  function signs() {
+    const line = document.createElement('div');
+    line.id = 'ra3d-loading';
+    const toast = document.createElement('div');
+    toast.id = 'ra3d-toast';
+    toast.setAttribute('role', 'status');
+    document.body.append(line, toast);
+
+    let called = 0; // a timer, while a hotkey waits for its answer
+    const busy = () => {
+      const tab = gBrowser.selectedTab;
+      root.toggleAttribute('ra3d-loading', tab.hasAttribute('busy') && tab !== FirefoxViewHandler.tab);
+    };
+    const answered = () => {
+      clearTimeout(called);
+      busy();
+    };
+    gBrowser.tabContainer.addEventListener('TabSelect', answered);
+    // The map can be late when another extension keeps their common process busy.
+    addEventListener('command', ({ target }) => {
+      if (target.parentNode?.id !== KEYS || gBrowser.selectedTab === FirefoxViewHandler.tab) return;
+      clearTimeout(called);
+      called = setTimeout(() => {
+        root.toggleAttribute('ra3d-loading', true);
+        called = setTimeout(answered, 5000);
+      }, 150);
+    }, true);
+    gBrowser.tabContainer.addEventListener('TabAttrModified', ({ target, detail }) => {
+      if (target.selected && detail.changed.includes('busy')) busy();
+    });
+
+    let timer = 0;
+    gBrowser.tabContainer.addEventListener('TabOpen', ({ target: tab }) => {
+      // Wait a moment: many pages open in the background and come forward at once.
+      setTimeout(() => {
+        const quiet = tab.closing || tab.selected || tab.hidden || tab.hasAttribute('pending');
+        if (quiet || Services.focus.activeWindow !== window) return;
+        toast.textContent = 'Opened in the background';
+        toast.toggleAttribute('shown', true);
+        clearTimeout(timer);
+        timer = setTimeout(() => toast.removeAttribute('shown'), 1800);
+      }, 250);
+    });
+  }
+
+  // --- Warming up --------------------------------------------------------------------
+
+  // The graphics driver compiles each kind of drawing when it is first used. For the map that
+  // would be during the first zoom, which then freezes for a sixth of a second. So shortly
+  // after the start, cards with the same ingredients are drawn in a corner of 2 by 2 pixels:
+  // small, large and zooming, each on a solid and on a see-through ground. Firefox draws the
+  // text of every one of these in a different way.
+  function warmUp() {
+    const add = (parent, tag, name = '') => {
+      const el = document.createElement(tag);
+      el.className = name;
+      parent.append(el);
+      return el;
+    };
+    const box = document.createElement('div');
+    box.id = 'ra3d-warmup';
+    for (const ground of ['solid', 'see-through']) {
+      const group = add(box, 'div', ground);
+      for (const size of ['small', 'large', 'zooming']) {
+        const card = add(group, 'p', size);
+        add(card, 'img').src = 'chrome://branding/content/icon32.png';
+        card.append('ra3d');
+      }
+    }
+    requestIdleCallback(() => {
+      document.body.append(box);
+      setTimeout(() => box.remove(), 600);
+    }, { timeout: 3000 });
+  }
+
+  // ------------------------------------------------------------------------------------
+
+  // Windows that a site opened as a small pop-up keep their own plain toolbar.
+  if (window.toolbar.visible) {
+    root.setAttribute('ra3d', ''); // before the first paint, or the toolbar would flash
+    addEventListener('load', () => {
+      for (const part of [toolbar, map, hotkeys, signs, warmUp]) {
+        if (part === map && root.hasAttribute('privatebrowsingmode')) continue; // no map there
+        try {
+          part();
+        } catch (error) {
+          console.error(`ra3d: ${part.name}() failed`, error);
+          if (part === toolbar) root.removeAttribute('ra3d');
+        }
+      }
+    }, { once: true });
+  }
+}

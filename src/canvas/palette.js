@@ -25,8 +25,14 @@ const HINTS = {
   close: () => 'Close the last page',
 };
 
-/** Connects the palette dialog. onRun gets the parsed input when Enter is pressed. */
-export function setupPalette(dialog, onRun) {
+/**
+ * Connects the palette dialog.
+ * @param {(action: ReturnType<typeof parseInput>) => void} onRun called when Enter is pressed
+ * @param {() => void} onEscape called when Esc closes it. A click beside it closes it too, but
+ *   whoever clicks on the map wants to be there.
+ * @returns {(text?: string) => void} opens it, with the first letters already typed
+ */
+export function setupPalette(dialog, onRun, onEscape) {
   const input = dialog.querySelector('input');
   const hint = dialog.querySelector('output');
   const refresh = () => {
@@ -34,13 +40,15 @@ export function setupPalette(dialog, onRun) {
     hint.textContent = HINTS[type](value);
   };
   input.addEventListener('input', refresh);
-  dialog.querySelector('form').addEventListener('submit', () => {
+  dialog.addEventListener('keydown', (e) => e.key === 'Escape' && onEscape());
+  dialog.querySelector('form').addEventListener('submit', (e) => {
     const action = parseInput(input.value);
     if (action.type !== 'search' || action.value) onRun(action);
+    else e.preventDefault(); // Enter on nothing
   });
-  return function open() {
+  return function open(text = '') {
     if (dialog.open) return;
-    input.value = '';
+    input.value = text;
     refresh();
     dialog.showModal();
     input.focus();

@@ -4,6 +4,9 @@
  *   title: string, url: string, parentId: string|null, updatedAt: number }} Card
  *  A card with tabId null is "sleeping": its page is closed but reopens on click. */
 /** @typedef {{ cards: Record<string, Card> }} Layout */
+/** @typedef {{ cards: (Card & { elsewhere: boolean, audible: boolean })[],
+ *   settings: Settings, currentId: string|null }} MapState
+ *  What one window's map shows. "elsewhere": the page is open in another window. */
 /** @typedef {{ keepInMemory: number, blocklist: string[] }} Settings */
 
 export const CARD_W = 320;

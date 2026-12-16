@@ -1,3 +1,4 @@
+import { toBlob } from '../shared/image.js';
 import { THUMB_W } from '../shared/types.js';
 import { isCapturable, isSensitive } from '../shared/sensitive.js';
 import { cardForTab, notify } from './cards.js';
@@ -15,7 +16,7 @@ async function allowed(tab) {
 export async function grab(tab) {
   if (!(await allowed(tab))) return { status: 'skipped' };
   try {
-    const image = await browser.tabs.captureTab(tab.id, { format: 'jpeg', quality: 80 });
+    const image = await browser.tabs.captureTab(tab.id, { format: 'jpeg', quality: 90 });
     // The page may have moved to a blocked site while we were capturing.
     if (!(await allowed(await browser.tabs.get(tab.id)))) return { status: 'skipped' };
     return { status: 'ok', image };
@@ -48,9 +49,7 @@ export async function captureCard(tab) {
 }
 
 async function shrink(dataUrl) {
-  // Decoded by hand: fetch(dataUrl) is blocked by our own connect-src 'none'.
-  const bytes = Uint8Array.from(atob(dataUrl.slice(dataUrl.indexOf(',') + 1)), (c) => c.charCodeAt(0));
-  const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+  const bitmap = await createImageBitmap(toBlob(dataUrl));
   const scale = Math.min(1, THUMB_W / bitmap.width);
   const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
   const ctx = canvas.getContext('2d');

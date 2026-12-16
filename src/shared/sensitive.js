@@ -10,6 +10,9 @@ export function isSensitive(url, blocklist) {
   return blocklist.some((d) => host === d || host.endsWith('.' + d));
 }
 
+/** An address that stands for no page. */
+export const isBlank = (url) => /^about:(blank|newtab|home)$/i.test(url || 'about:blank');
+
 /** Only ordinary web pages can be captured or reopened by an extension. */
 export function isCapturable(url) {
   return /^https?:\/\//i.test(url ?? '');

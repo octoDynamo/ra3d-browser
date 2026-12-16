@@ -40,3 +40,10 @@ test('replaces one file and keeps the others', () => {
   expect(read(out)).toEqual({ 'a.txt': 'aaa', 'brand.ftl': 'ra3d', 'z.txt': 'zzz' });
   expect(listZip(out)[1].record.readUInt32LE(16)).toBe(crc32(Buffer.from('ra3d')));
 });
+test('adds a file, and refuses to add one that is already there', () => {
+  const zip = makeZip({ 'a.txt': 'aaa' });
+  const out = rewriteZip(zip, () => undefined, { 'dir/new.js': Buffer.from('let x = "é";') });
+  expect(read(out)).toEqual({ 'a.txt': 'aaa', 'dir/new.js': 'let x = "é";' });
+  expect(listZip(out)[1].record.readUInt32LE(16)).toBe(crc32(Buffer.from('let x = "é";')));
+  expect(() => rewriteZip(zip, () => undefined, { 'a.txt': Buffer.from('b') })).toThrow('already');
+});

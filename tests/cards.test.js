@@ -72,3 +72,65 @@ test('sleeping and waking keeps the same card', async () => {
   await cards.ensureCard(b._tabs.find((t) => t.id === tabId)); // the onCreated event
   expect(await cards.getCards()).toMatchObject([{ cardId, tabId }]);
 });
+test('a blank new tab gets no card until it shows a page', async () => {
+  b = fakeBrowser([tab(1), tab(2, { url: 'about:newtab', openerTabId: 1 })]);
+  const parent = await cards.ensureCard(b._tabs[0]);
+  expect(await cards.ensureCard(b._tabs[1])).toBe(null);
+  await cards.updateCard(2, { title: 'New Tab' });
+  expect(await cards.getCards()).toHaveLength(1);
+  b._tabs[1].url = 'https://site2.com/';
+  await cards.updateCard(2, { url: 'https://site2.com/' });
+  expect(await cards.getCards()).toMatchObject([{ tabId: 1 }, { tabId: 2, parentId: parent.cardId }]);
+});
+test.each([
+  ['a page that is still loading', { status: 'loading', title: 'site2.com/slow' }],
+  ['a window that a page opened and fills itself', { status: 'complete', openerTabId: 1 }],
+])('%s has a card although its address is about:blank', async (_name, over) => {
+  b = fakeBrowser([tab(1), tab(2, { url: 'about:blank', ...over })]);
+  expect(await cards.ensureCard(b._tabs[1])).toMatchObject({ tabId: 2 });
+});
+test('a tab that is blank while it is being restored keeps its card and address', async () => {
+  const { cardId } = await cards.ensureCard(b._tabs[0]);
+  b._tabs[0].url = 'about:blank';
+  await cards.updateCard(1, { url: 'about:blank', title: '' });
+  expect(await cards.getCards()).toMatchObject([{ cardId, url: 'https://site1.com/', title: 't1' }]);
+});
+test('a closed page that is reopened returns to its place, with one card', async () => {
+  const { cardId } = await cards.ensureCard(b._tabs[0]);
+  await cards.moveCard(cardId, 777, 333);
+  await cards.removeCard(1);
+  b._tabs.push(tab(9));
+  await cards.ensureCard(b._tabs[2]); // it looks like a new tab at first...
+  b._values.set(9, cardId); // ...then Firefox gives it its old id back
+  await cards.updateCard(9, { title: 'again' });
+  expect(await cards.getCards()).toMatchObject([{ cardId, tabId: 9, x: 777, y: 333, title: 'again' }]);
+});
+test('a duplicate whose id arrives late keeps the card it already has', async () => {
+  const original = await cards.ensureCard(b._tabs[0]);
+  const copy = await cards.ensureCard(b._tabs[1]);
+  b._values.set(2, original.cardId);
+  await cards.updateCard(2, { title: 'copy' });
+  const all = await cards.getCards();
+  expect(all.map((c) => [c.cardId, c.tabId])).toEqual([[original.cardId, 1], [copy.cardId, 2]]);
+  expect(b._values.get(2)).toBe(copy.cardId);
+});
+test('a change that changes nothing is not saved and wakes no map', async () => {
+  await cards.ensureCard(b._tabs[0]);
+  b.runtime.sendMessage.mockClear();
+  b.storage.local.set.mockClear();
+  await cards.ensureCard(b._tabs[0]);
+  await cards.removeCard(999);
+  await cards.getCards();
+  expect(b.storage.local.set).not.toHaveBeenCalled();
+  expect(b.runtime.sendMessage).not.toHaveBeenCalled();
+});
+test('the one-time tidy leaves a hand-made layout alone', async () => {
+  await b.storage.session.set({ attached: true });
+  const row = (ids) => ({ cards: Object.fromEntries(ids.map((id, i) => [id, saved(id, null, { x: i * 360 })])) });
+  await saveLayout(row(['a', 'b', 'c', 'd', 'e', 'f']));
+  await cards.tidyCards({ onlyIfUntouched: true });
+  expect(Math.max(...(await cards.getCards()).map((c) => c.x))).toBe(3 * 360);
+  await cards.moveCard('a', 12, 34);
+  await cards.tidyCards({ onlyIfUntouched: true });
+  expect((await cards.getCards())[0]).toMatchObject({ x: 12, y: 34 });
+});

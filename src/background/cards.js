@@ -1,12 +1,17 @@
 // Cards and their tabs. Tab ids change on every restart, so each tab carries its
 // cardId in the session store, and that value (never the tab id) is the identity.
-import { isCapturable } from '../shared/sensitive.js';
+import { isBlank, isCapturable } from '../shared/sensitive.js';
 import { MSG } from '../shared/messages.js';
-import { placeNewCard } from './layout.js';
+import { isFree, isUntouched, placeNewCard, tidy } from './layout.js';
 import { deleteThumb, loadLayout, saveLayout } from './store.js';
 
 export const CANVAS_URL = () => browser.runtime.getURL('canvas.html');
 export const isCanvas = (tab) => (tab?.url ?? '').startsWith(CANVAS_URL());
+
+/** A new tab without a page gets no card, or the map would fill up with them. A tab that is
+ *  still loading its page says about:blank too, and so does one that a page opened. */
+export const isUnused = ({ url, status, openerTabId }) =>
+  isBlank(url) && !(url === 'about:blank' && (status === 'loading' || openerTabId !== undefined));
 
 const storedId = (tabId) => browser.sessions.getTabValue(tabId, 'cardId').catch(() => undefined);
 const byTab = (layout, tabId) => Object.values(layout.cards).find((c) => c.tabId === tabId);
@@ -15,15 +20,16 @@ const byTab = (layout, tabId) => Object.values(layout.cards).find((c) => c.tabId
 export const notify = (extra = {}) =>
   browser.runtime.sendMessage({ type: MSG.CARDS_CHANGED, ...extra }).catch(() => {});
 
-// Every change is load -> edit -> save, so two at once would lose one. This
-// queue runs them one after another. An edit returns null when it changed nothing.
+// Every change is load -> edit -> save, so two at once would lose one. This queue runs
+// them one after another. Reading goes through it too, so nobody sees a half-made change.
 let queue = Promise.resolve();
 function mutate(edit, { attach = true } = {}) {
   const run = queue.then(async () => {
     if (attach) await attachOnce();
     const layout = await loadLayout();
+    const before = JSON.stringify(layout);
     const result = await edit(layout);
-    if (result !== null) {
+    if (JSON.stringify(layout) !== before) {
       await saveLayout(layout);
       notify();
     }
@@ -52,7 +58,7 @@ async function attachAll(layout) {
   }
   for (const card of Object.values(layout.cards)) {
     // Nothing can reopen an about: page, so it cannot sleep.
-    if (card.tabId === null && !isCapturable(card.url)) drop(layout, card);
+    if (isBlank(card.url) || (card.tabId === null && !isCapturable(card.url))) drop(layout, card);
   }
 }
 
@@ -64,30 +70,42 @@ function drop(layout, card) {
 /** Re-links saved cards to the tabs that exist now; cards without one sleep. */
 export const reattachAll = () => mutate(attachAll, { attach: false });
 
+// Ctrl+Shift+T brings a closed tab back together with its cardId. Remembering where the
+// last few closed cards were lets them return to the same place.
+const closedCards = async () => (await browser.storage.session.get('closed')).closed ?? {};
+async function rememberPlace({ cardId, x, y, parentId }) {
+  const recent = Object.entries(await closedCards()).slice(-24);
+  await browser.storage.session.set({ closed: Object.fromEntries([...recent, [cardId, { x, y, parentId }]]) });
+}
+
+/** The tab's card, created when missing. Null for an unused tab. */
 async function ensureIn(layout, tab) {
   let cardId = await storedId(tab.id);
-  let card = layout.cards[cardId];
   const linked = byTab(layout, tab.id);
-  if (card && card === linked) return card;
-
-  // "Duplicate tab" copies session values too: two live tabs, one id.
-  if (card && card.tabId !== null && (await storedId(card.tabId)) === cardId) {
-    card = undefined;
+  const owner = layout.cards[cardId];
+  // "Duplicate tab" copies the stored id too. The original keeps it, the copy gets its own.
+  if (owner && owner !== linked && owner.tabId !== null && (await storedId(owner.tabId)) === cardId) {
     cardId = undefined;
   }
-  if (card) {
-    // A restored tab can get its saved id back after we already gave it a new card.
-    if (linked) drop(layout, linked);
-    card.tabId = tab.id;
-    return card;
+  if (linked && (cardId ?? linked.cardId) === linked.cardId) {
+    if (!cardId) await browser.sessions.setTabValue(tab.id, 'cardId', linked.cardId);
+    return linked;
   }
+  // A restored tab can get its saved id back after we already gave it a new card.
+  if (linked) drop(layout, linked);
+  if (layout.cards[cardId]) {
+    layout.cards[cardId].tabId = tab.id;
+    return layout.cards[cardId];
+  }
+  if (isUnused(tab)) return null;
+
   cardId ??= crypto.randomUUID();
+  const others = Object.values(layout.cards);
+  const closed = (await closedCards())[cardId];
   const opener = tab.openerTabId === undefined ? undefined : await storedId(tab.openerTabId);
-  const parentId = layout.cards[opener] ? opener : null;
-  card = {
-    cardId, tabId: tab.id, ...placeNewCard(Object.values(layout.cards), parentId),
-    title: tab.title ?? '', url: tab.url ?? '', parentId, updatedAt: Date.now(),
-  };
+  const parentId = [closed?.parentId, opener].find((id) => layout.cards[id]) ?? null;
+  const { x, y } = closed && isFree(others, closed) ? closed : placeNewCard(others, parentId);
+  const card = { cardId, tabId: tab.id, x, y, title: tab.title ?? '', url: tab.url, parentId, updatedAt: Date.now() };
   layout.cards[cardId] = card;
   await browser.sessions.setTabValue(tab.id, 'cardId', cardId);
   return card;
@@ -98,9 +116,10 @@ export const ensureCard = (tab) => mutate((layout) => ensureIn(layout, tab));
 
 /** A closed page loses its card. */
 export const removeCard = (tabId) =>
-  mutate((layout) => {
+  mutate(async (layout) => {
     const card = byTab(layout, tabId);
-    if (!card) return null;
+    if (!card) return;
+    await rememberPlace(card);
     drop(layout, card);
   });
 
@@ -108,7 +127,7 @@ export const removeCard = (tabId) =>
 export const sleepCard = (tabId) =>
   mutate((layout) => {
     const card = byTab(layout, tabId);
-    if (!card) return null;
+    if (!card) return;
     if (isCapturable(card.url)) card.tabId = null;
     else drop(layout, card);
   });
@@ -116,21 +135,27 @@ export const sleepCard = (tabId) =>
 export const updateCard = (tabId, { title, url }) =>
   mutate(async (layout) => {
     const tab = await browser.tabs.get(tabId).catch(() => null);
-    if (!tab || isCanvas(tab)) return null;
+    if (!tab || isCanvas(tab)) return;
     const card = await ensureIn(layout, tab);
-    Object.assign(card, { title: title ?? card.title, url: url ?? card.url, updatedAt: Date.now() });
+    // A tab being restored is blank for a moment; its card must keep the real address.
+    if (card && !isBlank(tab.url)) Object.assign(card, { title: title ?? card.title, url: url ?? card.url, updatedAt: Date.now() });
   });
 
 export const moveCard = (cardId, x, y) =>
   mutate((layout) => {
     const card = layout.cards[cardId];
-    if (!card || !Number.isFinite(x) || !Number.isFinite(y)) return null;
-    Object.assign(card, { x, y });
+    if (card && Number.isFinite(x) && Number.isFinite(y)) Object.assign(card, { x, y });
+  });
+
+export const tidyCards = ({ onlyIfUntouched = false } = {}) =>
+  mutate((layout) => {
+    const all = Object.values(layout.cards);
+    if (!onlyIfUntouched || isUntouched(all)) tidy(all);
   });
 
 /** Deletes a sleeping card, which has no tab whose closing would do it. */
 export const forgetCard = (cardId) =>
-  mutate((layout) => (layout.cards[cardId] ? drop(layout, layout.cards[cardId]) : null));
+  mutate((layout) => void (layout.cards[cardId] && drop(layout, layout.cards[cardId])));
 
 /** Reopens a sleeping card in a new background tab and returns that tab's id. */
 export const wakeCard = (cardId, windowId) =>
@@ -143,5 +168,5 @@ export const wakeCard = (cardId, windowId) =>
     return tab.id;
   });
 
-export const getCards = async () => (await queue, Object.values((await loadLayout()).cards));
-export const cardForTab = async (tabId) => (await queue, byTab(await loadLayout(), tabId) ?? null);
+export const getCards = () => mutate((layout) => Object.values(layout.cards));
+export const cardForTab = (tabId) => mutate((layout) => byTab(layout, tabId) ?? null);

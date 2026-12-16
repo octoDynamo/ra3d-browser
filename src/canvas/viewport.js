@@ -18,6 +18,14 @@ export function zoomAt(v, sx, sy, factor) {
 
 export const toTransform = (v) => `translate(${v.x}px, ${v.y}px) scale(${v.scale})`;
 
+/** Goes a share (0 to 1) of the way from one view to another, and arrives when it is close. */
+export function approach(from, to, share) {
+  const near = Math.hypot(to.x - from.x, to.y - from.y) < 0.5 && Math.abs(to.scale / from.scale - 1) < 0.001;
+  if (near) return to;
+  const mix = (key) => from[key] + (to[key] - from[key]) * share;
+  return { x: mix('x'), y: mix('y'), scale: mix('scale') };
+}
+
 /** The view that shows every card, centred, never magnified. */
 export function fitAll(cards, screenW, screenH, margin = 80) {
   if (!cards.length) return { x: 0, y: 0, scale: 1 };
@@ -33,12 +41,32 @@ export function fitAll(cards, screenW, screenH, margin = 80) {
   };
 }
 
+/** The view in which one card is exactly as wide as the screen. */
+export function fillWith(card, screenW) {
+  const scale = screenW / CARD_W;
+  return { x: -card.x * scale, y: -card.y * scale, scale };
+}
+
+/** Where a card is on screen. */
+export const cardRect = (v, card) =>
+  ({ x: card.x * v.scale + v.x, y: card.y * v.scale + v.y, width: CARD_W * v.scale, height: CARD_H * v.scale });
+
 /** Keeps the view if the card is fully on screen, otherwise centres the card. */
 export function reveal(v, card, screenW, screenH) {
-  const x = card.x * v.scale + v.x;
-  const y = card.y * v.scale + v.y;
-  const w = CARD_W * v.scale;
-  const h = CARD_H * v.scale;
-  if (x >= 0 && y >= 0 && x + w <= screenW && y + h <= screenH) return v;
-  return { ...v, x: v.x + (screenW - w) / 2 - x, y: v.y + (screenH - h) / 2 - y };
+  const { x, y, width, height } = cardRect(v, card);
+  if (x >= 0 && y >= 0 && x + width <= screenW && y + height <= screenH) return v;
+  return { ...v, x: v.x + (screenW - width) / 2 - x, y: v.y + (screenH - height) / 2 - y };
+}
+
+/** The card an arrow key leads to: the closest one in direction (dx, dy), or undefined. */
+export function neighbor(cards, from, dx, dy) {
+  let best;
+  let bestCost = Infinity;
+  for (const card of cards) {
+    const ahead = (card.x - from.x) * dx + (card.y - from.y) * dy;
+    const aside = Math.abs((card.x - from.x) * dy) + Math.abs((card.y - from.y) * dx);
+    const cost = ahead + 2 * aside; // straight ahead beats diagonal
+    if (ahead > 0 && ahead >= aside / 2 && cost < bestCost) [best, bestCost] = [card, cost];
+  }
+  return best;
 }

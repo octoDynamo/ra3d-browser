@@ -7,6 +7,7 @@ import { captureCard } from '../src/background/thumbnails.js';
 
 const page = { id: 1, windowId: 1, url: 'https://a.com/', title: 'a' };
 const JPEG = 'data:image/jpeg;base64,AAAA';
+Uint8Array.fromBase64 ??= (text) => Uint8Array.from(Buffer.from(text, 'base64')); // Node 22 lacks it
 let b, card;
 
 beforeEach(async () => {

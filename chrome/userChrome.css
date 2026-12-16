@@ -1,50 +1,184 @@
-/* ra3d window: the page gets every pixel. The toolbar is parked just above the
- * window and slides in when the mouse touches the top edge, or with Ctrl+L.
- * It is moved, never display:none, because a removed address bar cannot take focus. */
+/* ra3d window: the page gets every pixel, and the toolbar waits just above the window.
+ * browser/window.js decides when it comes in, by setting ra3d-toolbar on the root element.
+ *
+ * Every rule needs the ra3d attribute, which that script sets too. If the script fails, the
+ * normal toolbar stays, so there is always a way to use the browser. */
 
-#navigator-toolbox {
-  position: fixed !important;
+:root[ra3d]:not([customizing]) {
+  --ra3d-slide: transform 160ms cubic-bezier(0.2, 0, 0, 1);
+
+  /* Moved, never display:none, because an address bar that is not there cannot take focus. */
+  #navigator-toolbox {
+    position: absolute !important;
+    inset: 0 0 auto 0;
+    z-index: 100 !important;
+    margin-top: 0 !important;
+    transform: translateY(-100%);
+    transition: var(--ra3d-slide);
+    /* The theme's own background can be see-through; put a solid one under it. */
+    background-color: ActiveCaption !important;
+    background-image: var(--toolbox-background-image, none), image(var(--toolbox-background-color, transparent)) !important;
+  }
+  #browser {
+    transition: var(--ra3d-slide);
+  }
+
+  /* The page moves down by the toolbar's height instead of being covered. It is moved and
+   * not resized: a resize would make the site lay itself out again, twice. */
+  &[ra3d-toolbar] #navigator-toolbox {
+    transform: none;
+  }
+  &[ra3d-toolbar] #browser {
+    transform: translateY(var(--ra3d-toolbar, 0));
+  }
+  &[ra3d-instant] :is(#navigator-toolbox, #browser) {
+    transition: none;
+  }
+
+  /* A video in full screen gets the whole screen. */
+  &[inDOMFullscreen] {
+    #browser {
+      transform: none;
+      transition: none;
+    }
+    #notifications-toolbar,
+    #ra3d-loading {
+      display: none !important;
+    }
+  }
+
+  /* The map replaces all of these. */
+  #PersonalToolbar,
+  #sidebar-container,
+  #sidebar-box,
+  #sidebar-main,
+  #sidebar-launcher-splitter,
+  #sidebar-splitter {
+    display: none !important;
+  }
+
+  /* Private windows have no map, so they keep their tabs, inside the sliding toolbar. */
+  &:not([privatebrowsingmode]) {
+    #TabsToolbar {
+      display: none !important;
+    }
+    /* Minimize, maximize and close live in the tab bar; use the toolbar's own copies. */
+    #nav-bar .titlebar-buttonbox-container {
+      display: flex !important;
+    }
+  }
+
+  /* "Extension (ra3d)" says nothing useful on the map, and the address of the link that the
+   * mouse was on would cover the map's buttons. */
+  &[ra3d-map] :is(#identity-box, #statuspanel) {
+    display: none !important;
+  }
+
+  /* No seam or rounded corner around the page. */
+  #browser,
+  #tabbrowser-tabbox,
+  #tabbrowser-tabpanels,
+  .browserContainer,
+  .browserStack {
+    margin: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    outline: 0 !important;
+    box-shadow: none !important;
+  }
+}
+
+#ra3d-loading,
+#ra3d-toast {
+  position: fixed;
+  z-index: 200;
+  pointer-events: none;
+}
+
+/* Runs quickly to most of the width, then waits there for the page. */
+#ra3d-loading {
   inset: 0 0 auto 0;
-  z-index: 100 !important;
-  transform: translateY(calc(-100% + 2px)); /* 2px stay behind to catch the mouse */
+  height: 2px;
+  background: #ffc83d;
+  transform-origin: 0 0;
+  transform: scaleX(0);
   opacity: 0;
-  transition: transform 160ms cubic-bezier(0.2, 0, 0, 1) 80ms, opacity 100ms linear 80ms;
+  transition: opacity 200ms, transform 0s 200ms;
+
+  :root[ra3d-loading] & {
+    transform: scaleX(0.9);
+    opacity: 1;
+    transition: opacity 0s 200ms, transform 8s cubic-bezier(0, 0.7, 0.3, 1) 200ms;
+  }
 }
 
-#navigator-toolbox:is(
-  :hover,
-  :focus-within,
-  :has([open], #urlbar[focused], #notification-popup-box:not([hidden]))
-) {
-  transform: none;
-  opacity: 1;
-  transition-delay: 0ms;
+#ra3d-toast {
+  inset: auto auto 24px 50%;
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: #20242c;
+  color: #e8eaee;
+  font: 14px/1.4 system-ui, sans-serif;
+  box-shadow: 0 0 0 1px #343a45, 0 4px 16px #0006;
+  transform: translate(-50%, 8px);
+  opacity: 0;
+  transition: opacity 160ms, transform 160ms cubic-bezier(0.2, 0, 0, 1);
+
+  &[shown] {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
 }
 
-/* The map replaces all of these. */
-#TabsToolbar,
-#PersonalToolbar,
-#sidebar-box,
-#sidebar-main,
-#sidebar-launcher-splitter,
-#sidebar-splitter {
-  display: none !important;
-}
+/* See warmUp() in browser/window.js. Only a corner of 4 by 4 pixels shows, with the rounded
+ * corner and the first letter of every card in it. */
+#ra3d-warmup {
+  position: fixed;
+  inset: auto auto 0 0;
+  z-index: 200;
+  width: 4px;
+  height: 4px;
+  overflow: hidden;
+  background: #20242c;
+  pointer-events: none;
 
-/* Minimize, maximize and close lived in the tab bar; use the toolbar's own copies. */
-#nav-bar .titlebar-buttonbox-container {
-  display: flex !important;
+  .see-through {
+    opacity: 0.99;
+  }
+  p {
+    position: absolute;
+    inset: 0 auto auto 0;
+    margin: 0;
+    overflow: hidden;
+    transform: scale(0.9);
+    transform-origin: 0 0;
+    border-radius: 4px;
+    background: #20242c;
+    box-shadow: 0 0 0 1px #343a45;
+    color: #343a45;
+    font: 20px/10px system-ui, sans-serif;
+    text-indent: -4px;
+  }
+  .large {
+    transform: scale(6);
+  }
+  .zooming {
+    will-change: transform;
+    animation: ra3d-warmup 300ms both;
+  }
+  img {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 40px;
+    height: 20px;
+    object-fit: cover;
+  }
 }
-
-/* No seam or rounded corner around the page. */
-#browser,
-#tabbrowser-tabbox,
-#tabbrowser-tabpanels,
-.browserContainer,
-.browserStack {
-  margin: 0 !important;
-  border: 0 !important;
-  border-radius: 0 !important;
-  outline: 0 !important;
-  box-shadow: none !important;
+@keyframes ra3d-warmup {
+  from {
+    transform: scale(6);
+  }
+  to {
+    transform: scale(0.9);
+  }
 }

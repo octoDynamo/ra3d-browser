@@ -1,5 +1,5 @@
-// Replaces files inside a zip. Firefox keeps its interface in omni.ja, which is a
-// zip, so this is how ra3d changes the product name without compiling anything.
+// Changes files inside a zip. Firefox keeps its interface in omni.ja, which is a
+// zip, so this is how ra3d changes the browser's window without compiling anything.
 import { crc32 } from 'node:zlib';
 
 const END = 0x06054b50;
@@ -30,17 +30,33 @@ export function listZip(zip) {
   return entries;
 }
 
+function newEntry(name, data) {
+  const record = Buffer.alloc(46 + Buffer.byteLength(name));
+  record.writeUInt32LE(ENTRY, 0);
+  record.writeUInt16LE(10, 4); // made by, and needed to read: zip 1.0
+  record.writeUInt16LE(10, 6);
+  record.writeUInt16LE(0x21, 14); // date: 1980-01-01, the earliest a zip can hold
+  record.writeUInt16LE(Buffer.byteLength(name), 28);
+  record.write(name, 46);
+  return { name, record, method: 0, data };
+}
+
 /**
  * @param {Buffer} zip
  * @param {(name: string, read: () => Buffer) => Buffer|undefined} replace new content, or undefined to keep
+ * @param {Record<string, Buffer>} added files the zip does not have yet
  */
-export function rewriteZip(zip, replace) {
+export function rewriteZip(zip, replace, added = {}) {
   const [bodies, directory] = [[], []];
   let offset = 0;
   const entries = listZip(zip);
+  for (const name in added) {
+    if (entries.some((e) => e.name === name)) throw new Error(`${name} is already in the zip`);
+    entries.push(newEntry(name, added[name]));
+  }
   for (const { name, record, method, data } of entries) {
     let content = data;
-    const fresh = replace(name, () => {
+    const fresh = added[name] ?? replace(name, () => {
       if (method !== 0) throw new Error(`${name} is compressed`); // omni.ja stores files as they are
       return data;
     });

@@ -45,6 +45,7 @@ export async function launch(exe, profile, args = []) {
 
   const send = (command, params = {}) =>
     new Promise((resolve, reject) => {
+      if (socket.destroyed) return reject(new Error('The browser closed the connection'));
       const id = ++lastId;
       waiting.set(id, { resolve, reject });
       const body = Buffer.from(JSON.stringify([0, id, command, params]));

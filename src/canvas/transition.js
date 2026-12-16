@@ -1,21 +1,32 @@
-// FLIP: the element already has its full-screen size and is only moved and scaled
-// from there. transform runs on the compositor, so a busy page cannot make it stutter.
+// The zoom between a page and its card. It works like a camera: the map is one big sheet, and
+// only the sheet's transform changes. The picture of the page lies on the sheet too, exactly
+// over its card, so the two cannot drift apart. The browser's compositor runs transform and
+// opacity animations by itself, so busy scripts cannot make them stutter.
+import { fillWith, toTransform } from './viewport.js';
+
 const DURATION = 220;
+const FADE = 90;
 const EASING = 'cubic-bezier(0.2, 0, 0, 1)';
 
-/** The transform that makes a box at `from` look like the box at `to`. */
-export const computeFlip = (from, to) => ({
-  tx: to.x - from.x,
-  ty: to.y - from.y,
-  scale: to.width / from.width,
-});
-
-/** Animates el from rect `from` (where it is laid out) to rect `to`, or back when reversed. */
-export async function playFlip(el, from, to, reverse = false) {
-  const { tx, ty, scale } = computeFlip(from, to);
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const frames = [{ transform: 'none' }, { transform: `translate(${tx}px, ${ty}px) scale(${scale})` }];
-  // Swapping the frames, not playing backwards, keeps the easing fast-then-soft both ways.
-  if (reverse) frames.reverse();
-  await el.animate(frames, { duration: reduced ? 0 : DURATION, easing: EASING, fill: 'both' }).finished;
+function animate(el, frames, duration, easing) {
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return el.animate(frames, { duration: calm ? 0 : duration, easing, fill: 'both' }).finished;
 }
+const move = (world, ...views) =>
+  animate(world, views.map((v) => ({ transform: toTransform(v) })), DURATION, EASING);
+const fade = (picture, ...opacity) => animate(picture, { opacity }, FADE, 'linear');
+
+/** Zooms out of a card that fills the window. */
+export async function zoomOut(world, picture, card, view) {
+  await move(world, fillWith(card, innerWidth), view);
+  await fade(picture, 1, 0); // it has the window's shape, and the card does not quite
+}
+
+/** Zooms into a card until it fills the window. */
+export async function zoomInto(world, picture, card, view) {
+  fade(picture, 0, 1);
+  await move(world, view, fillWith(card, innerWidth));
+}
+
+export const stopAnimations = (...elements) =>
+  elements.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));

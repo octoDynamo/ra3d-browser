@@ -13,9 +13,11 @@ body { margin: 0; height: 100vh; overflow: hidden; background: var(--ground); co
 button, input, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--bolt); outline-offset: 2px; }
 
-#stage { position: fixed; inset: 0; overflow: hidden; cursor: grab; touch-action: none; }
-#stage.panning { cursor: grabbing; }
-#world { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; will-change: transform; }
+/* clip, not hidden: a hidden overflow can still be scrolled, for example by the Tab key. */
+#stage { position: fixed; inset: 0; overflow: clip; cursor: grab; touch-action: none; }
+#stage.dragging, #stage.dragging .card { cursor: grabbing; }
+#world, #links, #cards { position: absolute; top: 0; left: 0; width: 0; height: 0; }
+#world { transform-origin: 0 0; will-change: transform; }
 
 /* Cards have a fixed size and are placed by transform, so moving one never causes layout. */
 .card {
@@ -25,13 +27,27 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 .card:hover { box-shadow: 0 0 0 2px var(--muted); }
 .card.current { box-shadow: 0 0 0 3px var(--bolt); }
-.card.dragging { z-index: 1; cursor: grabbing; }
-.card.current:focus-visible { outline: none; } /* its ring already says it */
+.card.dragging { z-index: 1; box-shadow: 0 0 0 2px var(--muted), 0 12px 32px #0008; }
+.tidying .card, .tidying .link { transition: transform 220ms cubic-bezier(0.2, 0, 0, 1); }
+/* 1px wide and stretched to its length by transform. */
+.link { position: absolute; top: -2px; left: 0; width: 1px; height: 4px; transform-origin: 0 50%; background: var(--line); }
+/* White is where the keyboard is, yellow the page you came from. At first they are the same card. */
+.card:focus-visible { outline: 3px solid var(--text); }
+.card.current:focus-visible { outline: none; }
 .shot { height: 168px; display: grid; place-items: center; background: #2a2f39; }
-.shot img { width: 320px; height: 168px; object-fit: cover; object-position: top; pointer-events: none; }
+/* "smooth" leaves the shrinking to the graphics card. Otherwise Firefox decodes every picture
+   again for every new size, and with 300 cards that takes longer than the whole zoom. */
+.shot img { width: 320px; height: 168px; object-fit: cover; object-position: top; pointer-events: none; image-rendering: smooth; }
 .letter { font-size: 64px; font-weight: 600; color: var(--muted); }
 .sleeping .shot { opacity: .45; }
-.title { margin: 0; padding: 0 12px; line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Lies over the bottom of the picture when it grows, so nothing else has to move. */
+.title {
+  position: absolute; inset: auto 0 0 0; margin: 0; padding: 0 12px; line-height: 32px; background: var(--card);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+[data-zoom=far] .title { font-size: 22px; line-height: 44px; }
+[data-zoom=farther] .title { font-size: 38px; line-height: 64px; }
+.audible .title::before { content: "♪ "; color: var(--bolt); }
 .actions { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; opacity: 0; }
 .card:hover .actions, .actions:focus-within { opacity: 1; }
 .actions button { border: 0; border-radius: 6px; padding: 4px 10px; background: #14161be6; cursor: pointer; }
@@ -39,8 +55,12 @@ button, input, textarea { font: inherit; color: inherit; }
 
 #empty { position: fixed; inset: 0; margin: auto; height: 2em; text-align: center; color: var(--muted); pointer-events: none; }
 kbd { border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; font: inherit; }
-#settings-open { position: fixed; left: 16px; bottom: 16px; border: 0; border-radius: 8px; padding: 8px 12px; background: var(--card); color: var(--muted); cursor: pointer; }
-#settings-open:hover { color: var(--text); }
+#controls { position: fixed; left: 16px; bottom: 16px; display: flex; gap: 8px; transition: opacity 120ms; }
+.bare #controls { opacity: 0; } /* the first and last frame of a zoom have to look like the page */
+/* A sheet of glass over the map, or cards light up as they fly by under the mouse. */
+.zooming::after { content: ""; position: fixed; inset: 0; }
+#controls button { border: 0; border-radius: 8px; padding: 8px 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line); color: var(--muted); cursor: pointer; }
+#controls button:hover { color: var(--text); }
 
 dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); padding: 0; }
 dialog::backdrop { background: #0008; }
@@ -56,6 +76,7 @@ dialog::backdrop { background: #0008; }
 #settings button { border: 0; border-radius: 6px; padding: 8px 16px; background: var(--line); cursor: pointer; }
 #settings button.primary { background: var(--bolt); color: #14161b; font-weight: 600; }
 
-#flip { position: fixed; inset: 0; overflow: hidden; transform-origin: 0 0; will-change: transform; background: #2a2f39; z-index: 10; }
+/* The page itself during a zoom: as wide as its card, and as high as the window's shape asks. */
+#flip { position: absolute; top: 0; left: 0; z-index: 2; width: 320px; pointer-events: none; }
 #flip img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
 [hidden] { display: none !important; }
