@@ -1,0 +1,61 @@
+:root {
+  color-scheme: dark;
+  --ground: #14161b;
+  --card: #20242c;
+  --line: #343a45;
+  --text: #e8eaee;
+  --muted: #9aa2b1;
+  --bolt: #ffc83d;
+  font: 14px/1.4 system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; overflow: hidden; background: var(--ground); color: var(--text); }
+button, input, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--bolt); outline-offset: 2px; }
+
+#stage { position: fixed; inset: 0; overflow: hidden; cursor: grab; touch-action: none; }
+#stage.panning { cursor: grabbing; }
+#world { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; will-change: transform; }
+
+/* Cards have a fixed size and are placed by transform, so moving one never causes layout. */
+.card {
+  position: absolute; top: 0; left: 0; width: 320px; height: 200px;
+  contain: strict; overflow: hidden; border-radius: 10px;
+  background: var(--card); box-shadow: 0 0 0 1px var(--line); cursor: pointer; user-select: none;
+}
+.card:hover { box-shadow: 0 0 0 2px var(--muted); }
+.card.current { box-shadow: 0 0 0 3px var(--bolt); }
+.card.dragging { z-index: 1; cursor: grabbing; }
+.card.current:focus-visible { outline: none; } /* its ring already says it */
+.shot { height: 168px; display: grid; place-items: center; background: #2a2f39; }
+.shot img { width: 320px; height: 168px; object-fit: cover; object-position: top; pointer-events: none; }
+.letter { font-size: 64px; font-weight: 600; color: var(--muted); }
+.sleeping .shot { opacity: .45; }
+.title { margin: 0; padding: 0 12px; line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.actions { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; opacity: 0; }
+.card:hover .actions, .actions:focus-within { opacity: 1; }
+.actions button { border: 0; border-radius: 6px; padding: 4px 10px; background: #14161be6; cursor: pointer; }
+.actions button:hover { background: #000; }
+
+#empty { position: fixed; inset: 0; margin: auto; height: 2em; text-align: center; color: var(--muted); pointer-events: none; }
+kbd { border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; font: inherit; }
+#settings-open { position: fixed; left: 16px; bottom: 16px; border: 0; border-radius: 8px; padding: 8px 12px; background: var(--card); color: var(--muted); cursor: pointer; }
+#settings-open:hover { color: var(--text); }
+
+dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); padding: 0; }
+dialog::backdrop { background: #0008; }
+#palette { width: min(640px, 90vw); margin-top: 20vh; }
+#palette-input { width: 100%; border: 0; outline: 0; background: none; padding: 18px 20px 8px; font-size: 20px; }
+#palette-hint { display: block; min-height: 2.6em; padding: 0 20px 16px; color: var(--muted); overflow-wrap: anywhere; }
+#settings form { width: min(420px, 90vw); padding: 24px; display: grid; gap: 8px; }
+#settings h1 { margin: 0 0 8px; font-size: 20px; }
+#settings p { margin: 0 0 12px; color: var(--muted); }
+#settings input, #settings textarea { border: 1px solid var(--line); border-radius: 6px; background: var(--ground); padding: 8px 10px; }
+#settings textarea { resize: vertical; }
+#settings menu { display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; }
+#settings button { border: 0; border-radius: 6px; padding: 8px 16px; background: var(--line); cursor: pointer; }
+#settings button.primary { background: var(--bolt); color: #14161b; font-weight: 600; }
+
+#flip { position: fixed; inset: 0; overflow: hidden; transform-origin: 0 0; will-change: transform; background: #2a2f39; z-index: 10; }
+#flip img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+[hidden] { display: none !important; }

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Map</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="canvas.css">
+  <script type="module" src="canvas.js"></script>
+</head>
+<body>
+  <main id="stage"><div id="world"></div></main>
+  <p id="empty" hidden>No pages open. Press <kbd>Ctrl</kbd> <kbd>K</kbd> to go somewhere.</p>
+  <button id="settings-open" aria-label="Settings" title="Settings">Settings</button>
+
+  <dialog id="palette" aria-label="Command palette">
+    <form method="dialog">
+      <input id="palette-input" type="text" autocomplete="off" spellcheck="false"
+             placeholder="Address, search, or &gt;close" aria-label="Address, search, or command">
+      <output id="palette-hint"></output>
+    </form>
+  </dialog>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <form method="dialog">
+      <h1 id="settings-title">Settings</h1>
+      <label for="keep">Pages kept in memory</label>
+      <input id="keep" type="number" min="2" max="30" required>
+      <p>Older pages are unloaded and reload when you open them.</p>
+      <label for="blocklist">Sites never photographed, one per line</label>
+      <textarea id="blocklist" rows="6" spellcheck="false" placeholder="mybank.com"></textarea>
+      <p>Includes subdomains. Pictures already taken of these sites are deleted.</p>
+      <menu>
+        <button type="submit" value="cancel" formnovalidate>Cancel</button>
+        <button type="submit" value="save" class="primary">Save</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <div id="flip" hidden><img alt=""></div>
+</body>
+</html>
