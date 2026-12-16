@@ -35,7 +35,7 @@ async function makeApp() {
 
   const omni = join(staging, 'browser', 'omni.ja');
   const added = { [WINDOW_SCRIPT]: await readFile('browser/window.js') };
-  await writeFile(omni, rewriteZip(await readFile(omni), await editInterface(), added));
+  await writeFile(omni, rewriteZip(await readFile(omni), await editInterface(version), added));
 
   const cfg = join(staging, 'librewolf.cfg');
   await writeFile(cfg, (await readFile(cfg, 'utf8')) + (await readFile('browser/ra3d.cfg', 'utf8')));
@@ -69,8 +69,22 @@ const WINDOW_SCRIPT = 'chrome/ra3d/content/window.js';
 const PACKAGE_LINE = 'content ra3d ra3d/content/';
 const LAST_SCRIPT = '<script src="chrome://browser/content/browser-main.js"></script>';
 
-async function editInterface() {
-  const logo = await readFile('browser/icon.svg');
+// LibreWolf's name inside its pages. Only looks, so a page that has changed is no error.
+const looks = (version) => ({
+  'browser/content/browser/aboutDialog.xhtml': (t) => t
+    .replace('>LibreWolf</label>', `>ra3d ${version}</label>`)
+    .replace('<label id="versionNumber"', '<label>Built on LibreWolf</label><label id="versionNumber"'),
+  'browser/content/browser/aboutDialog.css': (t) => t
+    .replace(/url\("data:.+?"\)/, 'url("chrome://branding/content/about-logo.svg")')
+    .replaceAll('#00acff', '#ffc83d'),
+  // The new-tab page. Our name is shorter, and the two together should be in the middle.
+  'browser/builtin-addons/newtab/data/css/activity-stream.css': (t) => t
+    .replace(/\n\.logo-and-wordmark \.wordmark \{[^}]+\}/, (rule) => rule.replaceAll('200px', '112px')),
+});
+
+async function editInterface(version) {
+  const restyle = looks(version);
+  const [logo, wordmark] = await Promise.all([readFile('browser/icon.svg'), readFile('browser/wordmark.svg')]);
   const sizes = { 'about-logo.png': 192, 'about-logo@2x.png': 384, 'about-logo-private.png': 192, 'about-logo-private@2x.png': 384 };
   return (name, read) => {
     if (name === 'chrome/chrome.manifest') return Buffer.from(`${read().toString('utf8').trimEnd()}\n${PACKAGE_LINE}\n`);
@@ -82,8 +96,11 @@ async function editInterface() {
     if (/branding\/brand\.(ftl|properties|dtd)$/.test(name)) {
       return Buffer.from(read().toString('utf8').replaceAll('LibreWolf', 'ra3d'));
     }
+    const edit = restyle[name.replace(/^chrome\//, '')];
+    if (edit) return Buffer.from(edit(read().toString('utf8')));
     const file = name.match(/^chrome\/browser\/content\/branding\/(.+)$/)?.[1];
     if (file === 'about-logo.svg') return logo;
+    if (file === 'firefox-wordmark.svg') return wordmark;
     const size = sizes[file] ?? Number(file?.match(/^icon(\d+)\.png$/)?.[1]);
     return size ? png(size) : undefined;
   };
