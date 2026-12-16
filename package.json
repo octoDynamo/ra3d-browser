@@ -9,11 +9,14 @@
     "test": "vitest run",
     "lint": "web-ext lint -s dist",
     "start": "npm run build && web-ext run -s dist --firefox \"C:/Program Files/LibreWolf/librewolf.exe\"",
-    "pack": "npm run build && web-ext build -s dist -a artifacts --overwrite-dest --filename ra3d-{version}.xpi"
+    "pack": "npm run build && web-ext build -s dist -a artifacts --overwrite-dest --filename ra3d-{version}.xpi",
+    "browser": "npm run pack && node scripts/make-browser.mjs",
+    "e2e": "node scripts/e2e.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
     "fake-indexeddb": "^6.2.9",
+    "rcedit": "^5.0.2",
     "vitest": "^5.1.2",
     "web-ext": "^10.10.0"
   }
