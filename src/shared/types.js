@@ -1,0 +1,15 @@
+// Shared shapes and constants. JSDoc only: the typedefs cost nothing at runtime.
+
+/** @typedef {{ cardId: string, tabId: number|null, x: number, y: number,
+ *   title: string, url: string, parentId: string|null, updatedAt: number }} Card
+ *  A card with tabId null is "sleeping": its page is closed but reopens on click. */
+/** @typedef {{ cards: Record<string, Card> }} Layout */
+/** @typedef {{ keepInMemory: number, blocklist: string[] }} Settings */
+
+export const CARD_W = 320;
+export const CARD_H = 200;
+export const GAP = 40;
+
+export const KEEP_MIN = 2;
+export const KEEP_MAX = 30;
+export const KEEP_DEFAULT = 8;
