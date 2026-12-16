@@ -18,6 +18,7 @@
 {
   const root = document.documentElement;
   const $ = (id) => document.getElementById(id);
+  const ID = 'ra3d@ra3d.local'; // our extension
 
   // --- Toolbar ------------------------------------------------------------------
 
@@ -136,7 +137,7 @@
   // while selected, typed addresses open beside it instead of replacing it, and it is not
   // saved with the session. That tab is FirefoxViewHandler.tab; ra3d puts the map there.
   function map() {
-    const mapUrl = () => WebExtensionPolicy.getByID('ra3d@ra3d.local')?.getURL('canvas.html');
+    const mapUrl = () => WebExtensionPolicy.getByID(ID)?.getURL('canvas.html');
     let mapTab = null;
     let page = null; // the page shown last
 
@@ -222,6 +223,17 @@
     const onQuit = { observe: leaveMap };
     Services.obs.addObserver(onQuit, 'quit-application-requested');
     addEventListener('unload', () => Services.obs.removeObserver(onQuit, 'quit-application-requested'), { once: true });
+
+    // All extensions share one process. When it crashes, a dead tab is left where the map was.
+    // Without that tab, ra3d makes a new map as soon as one is needed.
+    addEventListener('oop-browser-crashed', ({ originalTarget }) => {
+      const dead = mapTab;
+      if (originalTarget !== dead?.linkedBrowser) return;
+      setTimeout(() => { // once Firefox is done with it
+        leaveMap();
+        gBrowser.removeTab(dead);
+      });
+    });
   }
 
   // --- Hotkeys -----------------------------------------------------------------------
@@ -255,6 +267,21 @@
       event.stopPropagation();
       key.doCommand();
     }, { capture: true, mozSystemGroup: true }); // the group in which lists and buttons listen
+
+    // Firefox starts extensions a moment after the window, and forgets a hotkey that is pressed
+    // before that. So while ra3d cannot hear it, wake ra3d up and then press the key again.
+    let again = false;
+    addEventListener('command', async (event) => {
+      const key = event.target;
+      if (key.parentNode?.id !== KEYS || again) return;
+      const { extension } = WebExtensionPolicy.getByID(ID);
+      if (!['stopped', 'starting'].includes(extension.backgroundState)) return;
+      event.stopPropagation();
+      await extension.wakeupBackground();
+      again = true;
+      key.doCommand();
+      again = false;
+    }, true);
   }
 
   // --- Signs of life ---------------------------------------------------------------
@@ -309,7 +336,7 @@
 
   // The graphics driver compiles each kind of drawing when it is first used. For the map that
   // would be during the first zoom, which then freezes for a sixth of a second. So shortly
-  // after the start, cards with the same ingredients are drawn in a corner of 2 by 2 pixels:
+  // after the start, cards with the same ingredients are drawn in a corner of 4 by 4 pixels:
   // small, large and zooming, each on a solid and on a see-through ground. Firefox draws the
   // text of every one of these in a different way.
   function warmUp() {

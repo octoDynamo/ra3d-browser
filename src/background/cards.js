@@ -13,6 +13,9 @@ export const isCanvas = (tab) => (tab?.url ?? '').startsWith(CANVAS_URL());
 export const isUnused = ({ url, status, openerTabId }) =>
   isBlank(url) && !(url === 'about:blank' && (status === 'loading' || openerTabId !== undefined));
 
+/** Only web addresses are ever opened again. Others can be pictures, megabytes long. */
+const shorten = (url) => (isCapturable(url) ? url : url.slice(0, 100));
+
 const storedId = (tabId) => browser.sessions.getTabValue(tabId, 'cardId').catch(() => undefined);
 const byTab = (layout, tabId) => Object.values(layout.cards).find((c) => c.tabId === tabId);
 
@@ -105,7 +108,7 @@ async function ensureIn(layout, tab) {
   const opener = tab.openerTabId === undefined ? undefined : await storedId(tab.openerTabId);
   const parentId = [closed?.parentId, opener].find((id) => layout.cards[id]) ?? null;
   const { x, y } = closed && isFree(others, closed) ? closed : placeNewCard(others, parentId);
-  const card = { cardId, tabId: tab.id, x, y, title: tab.title ?? '', url: tab.url, parentId, updatedAt: Date.now() };
+  const card = { cardId, tabId: tab.id, x, y, title: tab.title ?? '', url: shorten(tab.url), parentId, updatedAt: Date.now() };
   layout.cards[cardId] = card;
   await browser.sessions.setTabValue(tab.id, 'cardId', cardId);
   return card;
@@ -138,7 +141,7 @@ export const updateCard = (tabId, { title, url }) =>
     if (!tab || isCanvas(tab)) return;
     const card = await ensureIn(layout, tab);
     // A tab being restored is blank for a moment; its card must keep the real address.
-    if (card && !isBlank(tab.url)) Object.assign(card, { title: title ?? card.title, url: url ?? card.url, updatedAt: Date.now() });
+    if (card && !isBlank(tab.url)) Object.assign(card, { title: title ?? card.title, url: shorten(url ?? card.url), updatedAt: Date.now() });
   });
 
 export const moveCard = (cardId, x, y) =>

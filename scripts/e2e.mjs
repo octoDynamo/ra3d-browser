@@ -281,6 +281,16 @@ try {
     await b.chrome(`await WebExtensionPolicy.getByID('ra3d@ra3d.local').extension.terminateBackground({ disableResetIdleForTest: true })`);
     await hotkey(); await until('the map', onMap); await still();
   });
+  await check('a hotkey that comes before ra3d has started is not lost', async () => {
+    await toPage(3);
+    // As in the first second after a start: the script does not run, and Firefox forgets its events.
+    await b.chrome(`
+      const { extension } = WebExtensionPolicy.getByID('ra3d@ra3d.local');
+      await extension.terminateBackground({ disableResetIdleForTest: true });
+      const { ExtensionCommon } = ChromeUtils.importESModule('resource://gre/modules/ExtensionCommon.sys.mjs');
+      ExtensionCommon.EventManager.clearPrimedListeners(extension, false);`);
+    await hotkey(); await until('the map', onMap); await still();
+  });
   await check('the page shown last is known, also after a busy moment', async () => {
     await inMap(`setTimeout(() => { const end = Date.now() + 700; while (Date.now() < end); })`);
     await press(CTRL, 't'); await sleep(100); // leaving an empty page takes the script longer
@@ -437,6 +447,16 @@ try {
     assert.deepEqual(await palette(), { open: true, text: 'maps' });
     await press(ALT, 'k'); await until('closed by Alt+K', async () => !(await palette()).open);
   });
+  await check('Ctrl+K works on an Arabic keyboard too, where K types ن', async () => {
+    await b.chrome(`
+      const tip = Cc['@mozilla.org/text-input-processor;1'].createInstance(Ci.nsITextInputProcessor);
+      tip.beginInputTransactionForTests(window);
+      const ctrl = new KeyboardEvent('', { key: 'Control', code: 'ControlLeft', keyCode: 17 });
+      const k = new KeyboardEvent('', { key: 'ن', code: 'KeyK', keyCode: 75 });
+      tip.keydown(ctrl); tip.keydown(k); tip.keyup(k); tip.keyup(ctrl);`);
+    await until('the palette', async () => (await palette()).open);
+    await press(ESC); await until('it is closed', async () => !(await palette()).open);
+  });
 
   console.log('\nSettings, memory, privacy');
   await check('the settings panel saves', async () => {
@@ -480,10 +500,21 @@ try {
     assert.ok(!urls.some((u) => u.includes('canvas.html')));
     assert.equal((await cards()).length, before);
   });
+  await check('a page whose picture cannot be read is on the map all the same', async () => {
+    await inMap(`IDBObjectStore.prototype.get = () => { throw new Error('broken on purpose'); }`);
+    await open(site(11)); await isAt(11); await toMap();
+    await press(ESC); await isAt(11);
+  });
   await check('a lost map comes back', async () => {
     await toPage(3);
     await b.chrome(`gBrowser.removeTab(gBrowser.tabs.find(${MAP}))`); await sleep(300);
     await toMap();
+  });
+  await check('so does a map whose process has crashed', async () => {
+    process.kill(await b.chrome(`return (await ChromeUtils.requestProcInfo()).children.find((c) => c.type === 'extension').pid`));
+    await isAt(3); await toMap();
+    const others = (await tabs()).filter((t) => !t.url.startsWith('http'));
+    assert.equal(others.length, 1, `left behind: ${others.map((t) => t.url)}`);
   });
 
   console.log('\nRestart');
@@ -537,6 +568,7 @@ try {
     await press(CTRL, '0'); await sleep(1000); await shot('300-cards');
     const longestGap = async (act) => {
       const longest = inMap(`
+        if (document.hidden) await new Promise((r) => document.addEventListener('visibilitychange', r, { once: true }));
         let last = performance.now(), gap = 0;
         for (const end = last + 700; last < end;) {
           // No frame for a long time means that the page has taken over.
@@ -549,15 +581,18 @@ try {
       await act();
       return longest;
     };
-    // uBlock shares our process and is sometimes busy for a moment, so the best of three counts.
-    const [zoom, pan] = [[], []];
-    for (let i = 0; i < 3; i++) {
-      pan.push(await longestGap(async () => { for (let k = 0; k < 10; k++) { await wheel([700, 400], k < 5 ? -3 : 3); await sleep(40); } }));
+    // The second best of five rounds counts. The slow ones are often uBlock's, which shares our
+    // process, and the best one can be a repetition for which Firefox had everything ready.
+    const [into, out, wheeled] = [[], [], []];
+    for (let i = 0; i < 5; i++) {
+      wheeled.push(await longestGap(async () => { for (let k = 0; k < 10; k++) { await wheel([700, 400], k < 5 ? -3 : 3); await sleep(40); } }));
       await press(CTRL, '0'); await sleep(500);
-      zoom.push(await longestGap(hotkey)); await isAt(1); await sleep(500); await toMap();
+      into.push(await longestGap(hotkey)); await isAt(1); await sleep(500);
+      out.push(await longestGap(hotkey)); await until('the map', onMap); await still();
     }
-    console.log(`        (longest wait for a frame: ${Math.min(...zoom).toFixed(0)} ms zooming into a page, ${Math.min(...pan).toFixed(0)} ms with the wheel)`);
-    assert.ok(Math.min(...zoom) < 80 && Math.min(...pan) < 80);
+    const typical = [into, out, wheeled].map((times) => Math.round(times.sort((a, b) => a - b)[1]));
+    console.log(`        (longest wait for a frame: ${typical[0]} ms zooming into a page, ${typical[1]} ms out of it, ${typical[2]} ms with the wheel)`);
+    assert.ok(Math.max(...typical) < 60, 'the map is not smooth');
   });
   await check('the extension made no network requests', async () => {
     assert.deepEqual(await b.chrome(`return window.ra3dRequests ?? []`), []);

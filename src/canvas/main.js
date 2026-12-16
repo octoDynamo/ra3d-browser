@@ -63,7 +63,8 @@ async function zoomBy(factor) {
 // --- Data --------------------------------------------------------------------------
 
 async function loadThumb(cardId) {
-  const blob = await getThumb(cardId); // same origin, so we read the database directly
+  // Same origin, so we read the database directly. A card without a picture is better than no map.
+  const blob = await getThumb(cardId).catch(() => null);
   const old = thumbs.get(cardId);
   if (blob) thumbs.set(cardId, URL.createObjectURL(blob));
   else thumbs.delete(cardId);
@@ -314,7 +315,8 @@ function withCtrl(e) {
   if (e.key === '0' || e.code === 'Digit0') return fit;
   if (e.key === '+' || e.key === '=') return () => zoomBy(1.25);
   if (e.key === '-') return () => zoomBy(0.8);
-  if (e.key.toLowerCase() === 'k' && !e.shiftKey) return openPalette;
+  // An Arabic keyboard types another letter here, but the key code is K on every keyboard.
+  if (e.keyCode === KeyboardEvent.DOM_VK_K && !e.shiftKey) return openPalette;
 }
 function withoutCtrl(e) {
   const focused = cardOf(e.target.dataset?.cardId);
