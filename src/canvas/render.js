@@ -32,6 +32,7 @@ function createNode(cardsEl, cardId) {
   img.alt = '';
   img.hidden = true;
   const title = make('p', 'title', el);
+  title.dir = 'auto'; // an Arabic title starts on the right and is cut on the left
   const actions = make('div', 'actions', el);
   const block = make('button', '', actions, 'No picture');
   block.title = 'Never take a picture of this site';

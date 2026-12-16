@@ -47,7 +47,7 @@ let photographed; // the tab enterMap just took a picture of, so that onActivate
 
 async function enterMap(tab, palette) {
   const shot = grab(tab);
-  const [mapId, card] = await Promise.all([getCanvasTab(tab.windowId), cards.ensureCard(tab)]);
+  const [mapId, card] = await Promise.all([getCanvasTab(tab.windowId), cards.ensureCard(tab), rememberPage(tab)]);
   if (mapId === null) return;
   // A page that is slow to draw must not hold the hotkey hostage, least of all when the
   // palette was asked for and the person is already typing.
@@ -153,6 +153,8 @@ async function onActivated({ tabId, previousTabId, windowId }) {
     browser.tabs.get(tabId),
     previousTabId === undefined ? null : browser.tabs.get(previousTabId).catch(() => null),
   ]);
+  // Before anything that can take long: who comes late would overwrite a newer page.
+  if (!isCanvas(tab)) await rememberPage(tab);
   scheduleUnload();
   if (previous && !isCanvas(previous)) {
     // An unused new tab is not on the map, so nobody could find it again: close it. A tab
@@ -162,7 +164,6 @@ async function onActivated({ tabId, previousTabId, windowId }) {
     else if (previous.id !== photographed) quiet(captureCard(previous));
   }
   photographed = undefined;
-  if (!isCanvas(tab)) await rememberPage(tab);
   await getCanvasTab(windowId); // have the map ready before anyone asks for it
 }
 

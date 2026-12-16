@@ -274,16 +274,19 @@ setupPointer(stage, camera, {
   onCardClose: (cardId) => ask(MSG.CLOSE_CARD, { cardId }),
 });
 
-// A click can come before the zoom is over. It is meant for the card that ends up there.
+// A click can come before the zoom is over. It is meant for what ends up there.
 let early = null;
 addEventListener('pointerdown', (e) => {
   early = zooming && !leaving && e.button === 0 && !dialogOpen() ? e : null;
 }, true);
 addEventListener('click', async (e) => {
-  if (!early || Math.hypot(e.clientX - early.clientX, e.clientY - early.clientY) > CLICK_SLOP) return;
+  const down = early;
+  early = null;
+  if (!down || Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) > CLICK_SLOP) return;
   await zooming;
-  const card = document.elementFromPoint(e.clientX, e.clientY)?.closest('.card');
-  if (card) exitTo(card.dataset.cardId);
+  const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('.card, #controls button');
+  if (target?.matches('.card')) exitTo(target.dataset.cardId);
+  else target?.click();
 });
 
 stage.addEventListener('dblclick', (e) => e.target === stage && fit());
@@ -334,15 +337,23 @@ function moveFocus(from, dx, dy) {
   const next = from ? neighbor(state.cards, from, dx, dy) : (cardOf(state.currentId) ?? state.cards[0]);
   if (next) nodeFor(next.cardId).el.focus({ preventScroll: true });
 }
-// However a card got the keyboard's attention, with an arrow or with Tab, bring it into view.
-$('cards').addEventListener('focusin', async ({ target }) => {
+async function bringIntoView(element) {
   await zooming;
-  const card = cardOf(target.closest('.card').dataset.cardId);
-  if (leaving || !card || !target.matches(':focus-visible')) return;
+  const card = cardOf(element.closest('.card').dataset.cardId);
+  if (leaving || !card) return;
   const view = reveal(camera.goal, card, innerWidth, innerHeight);
   if (view === camera.goal) return;
   autoFit = false;
   camera.glide(view);
+}
+// However a card got the keyboard's attention, with an arrow or with Tab.
+$('cards').addEventListener('focusin', ({ target }) => target.matches(':focus-visible') && bringIntoView(target));
+// Ctrl+F is Firefox's own search. It selects the title it finds; after Esc, Enter opens that page.
+document.addEventListener('selectionchange', () => {
+  const found = getSelection().anchorNode?.parentElement?.closest('.card');
+  if (!found) return;
+  found.focus({ preventScroll: true });
+  bringIntoView(found);
 });
 
 // --- Messages ---------------------------------------------------------------------------------
