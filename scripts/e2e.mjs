@@ -564,7 +564,7 @@ try {
       }
       await browser.storage.local.set({ layout });
       await browser.runtime.sendMessage({ type: 'tidy' });`);
-    await until('300 cards', () => inMap(`return document.querySelectorAll('.card').length === 300`));
+    await until('300 pictures', () => inMap(`return [...document.images].filter((i) => !i.hidden && i.complete).length === 300`), 20000);
     await press(CTRL, '0'); await sleep(1000); await shot('300-cards');
     const longestGap = async (act) => {
       const longest = inMap(`
@@ -581,18 +581,25 @@ try {
       await act();
       return longest;
     };
-    // The second best of five rounds counts. The slow ones are often uBlock's, which shares our
-    // process, and the best one can be a repetition for which Firefox had everything ready.
+    // Firefox forgets unpacked pictures that were not shown for a minute. Forgetting them now
+    // makes every zoom like the first one after a while on a page, which is the hard case.
+    const afterPause = async (act) => {
+      await b.chrome(`gBrowser.tabs.find(${MAP}).linkedBrowser.messageManager.loadFrameScript(
+        'data:,' + encodeURIComponent('Services.obs.notifyObservers(null, "memory-pressure", "heap-minimize")'), false)`);
+      await sleep(800);
+      return longestGap(act);
+    };
     const [into, out, wheeled] = [[], [], []];
-    for (let i = 0; i < 5; i++) {
-      wheeled.push(await longestGap(async () => { for (let k = 0; k < 10; k++) { await wheel([700, 400], k < 5 ? -3 : 3); await sleep(40); } }));
+    for (let i = 0; i < 3; i++) {
+      wheeled.push(await afterPause(async () => { for (let k = 0; k < 10; k++) { await wheel([700, 400], k < 5 ? -3 : 3); await sleep(40); } }));
       await press(CTRL, '0'); await sleep(500);
-      into.push(await longestGap(hotkey)); await isAt(1); await sleep(500);
-      out.push(await longestGap(hotkey)); await until('the map', onMap); await still();
+      into.push(await afterPause(hotkey)); await isAt(1);
+      out.push(await afterPause(hotkey)); await until('the map', onMap); await still();
     }
+    // The middle one of three rounds counts: uBlock shares our process and can slow one down.
     const typical = [into, out, wheeled].map((times) => Math.round(times.sort((a, b) => a - b)[1]));
     console.log(`        (longest wait for a frame: ${typical[0]} ms zooming into a page, ${typical[1]} ms out of it, ${typical[2]} ms with the wheel)`);
-    assert.ok(Math.max(...typical) < 60, 'the map is not smooth');
+    assert.ok(Math.max(...typical) < 100, 'the map is not smooth');
   });
   await check('the extension made no network requests', async () => {
     assert.deepEqual(await b.chrome(`return window.ra3dRequests ?? []`), []);
