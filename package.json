@@ -1,6 +1,6 @@
 {
   "name": "ra3d",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "description": "A browser with no tab bar: pages fill the window, a hotkey zooms out to a map of them.",
   "type": "module",
@@ -11,6 +11,7 @@
     "start": "npm run build && web-ext run -s dist --firefox \"C:/Program Files/LibreWolf/librewolf.exe\"",
     "pack": "npm run build && web-ext build -s dist -a artifacts --overwrite-dest --filename ra3d-{version}.xpi",
     "browser": "npm run pack && node scripts/make-browser.mjs",
+    "update": "node scripts/update.mjs",
     "remove": "node scripts/make-browser.mjs --remove",
     "e2e": "node scripts/e2e.mjs"
   },
