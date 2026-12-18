@@ -18,26 +18,50 @@ export function zoomAt(v, sx, sy, factor) {
 
 export const toTransform = (v) => `translate(${v.x}px, ${v.y}px) scale(${v.scale})`;
 
-/** Goes a share (0 to 1) of the way from one view to another, and arrives when it is close. */
-export function approach(from, to, share) {
-  const near = Math.hypot(to.x - from.x, to.y - from.y) < 0.5 && Math.abs(to.scale / from.scale - 1) < 0.001;
-  if (near) return to;
-  const mix = (key) => from[key] + (to[key] - from[key]) * share;
-  return { x: mix('x'), y: mix('y'), scale: mix('scale') };
+/**
+ * Where something far behind the map goes when the map moves: it follows only a share (0 to 1)
+ * of every movement, as mountains do beside a train. It grows and shrinks around the same point
+ * of the screen as the map.
+ */
+export function follow(far, from, to, share) {
+  const zoom = to.scale / from.scale;
+  const farZoom = zoom ** share;
+  const part = Math.abs(zoom - 1) < 1e-6 ? share : (1 - farZoom) / (1 - zoom);
+  return {
+    x: farZoom * far.x + (to.x - zoom * from.x) * part,
+    y: farZoom * far.y + (to.y - zoom * from.y) * part,
+    scale: far.scale * farZoom,
+  };
 }
+
+const bounds = (cards) => ({
+  left: Math.min(...cards.map((c) => c.x)),
+  top: Math.min(...cards.map((c) => c.y)),
+  right: Math.max(...cards.map((c) => c.x)) + CARD_W,
+  bottom: Math.max(...cards.map((c) => c.y)) + CARD_H,
+});
 
 /** The view that shows every card, centred, never magnified. */
 export function fitAll(cards, screenW, screenH, margin = 80) {
   if (!cards.length) return { x: 0, y: 0, scale: 1 };
-  const left = Math.min(...cards.map((c) => c.x));
-  const top = Math.min(...cards.map((c) => c.y));
-  const w = Math.max(...cards.map((c) => c.x)) + CARD_W - left;
-  const h = Math.max(...cards.map((c) => c.y)) + CARD_H - top;
+  const { left, top, right, bottom } = bounds(cards);
+  const [w, h] = [right - left, bottom - top];
   const scale = clamp(Math.min((screenW - 2 * margin) / w, (screenH - 2 * margin) / h), MIN_SCALE, 1);
   return {
     x: (screenW - w * scale) / 2 - left * scale,
     y: (screenH - h * scale) / 2 - top * scale,
     scale,
+  };
+}
+
+/** Keeps a thrown map from getting lost: a part of it always stays on the screen. */
+export function keepInSight(v, cards, screenW, screenH, margin = 120) {
+  if (!cards.length) return v;
+  const { left, top, right, bottom } = bounds(cards);
+  return {
+    x: clamp(v.x, margin - right * v.scale, screenW - margin - left * v.scale),
+    y: clamp(v.y, margin - bottom * v.scale, screenH - margin - top * v.scale),
+    scale: v.scale,
   };
 }
 

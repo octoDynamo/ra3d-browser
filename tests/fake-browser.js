@@ -17,6 +17,7 @@ export function fakeBrowser(tabs = []) {
     _values: values,
     storage: { local: area(), session: area() },
     runtime: { getURL: (p) => `moz-extension://id/${p}`, sendMessage: vi.fn(async () => undefined) },
+    search: { query: vi.fn(async () => undefined) },
     sessions: {
       getTabValue: vi.fn(async (id) => {
         if (!tabs.some((t) => t.id === id)) throw new Error('Invalid tab ID');

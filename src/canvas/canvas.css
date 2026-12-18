@@ -1,82 +1,185 @@
+/* Neon: light on a dark ground. Light always means something here. A page whose tube glows is
+ * awake, a dark one sleeps; a white-hot tube is the page you came from; pink is what you are
+ * about to do. Pages that were opened from each other share a colour. */
 :root {
   color-scheme: dark;
-  --ground: #14161b;
-  --card: #20242c;
-  --line: #343a45;
-  --text: #e8eaee;
-  --muted: #9aa2b1;
-  --bolt: #ffc83d;
+  --night: #07060f;
+  --panel: #100d20;
+  --raised: #1d1939;
+  --edge: #3a3368;
+  --text: #f3f1ff;
+  --muted: #aaa5d6;
+  --pink: #ff3dbe;
+  --tube-0: #25e6ff;
+  --tube-1: #a06bff;
+  --tube-2: #ff3dbe;
+  --tube-3: #5b8cff;
+  --volt: #ffe45c; /* something is waiting for you */
+  /* A copy of SPRING in motion.js. */
+  --spring: linear(0, 0.062, 0.191, 0.337, 0.475, 0.594, 0.692, 0.769, 0.829, 0.874, 0.908, 0.934, 0.952, 0.966, 0.976, 0.983, 0.988, 0.991, 0.994, 0.996, 0.997, 0.998, 0.999, 0.999, 0.999, 1);
+  --sign: Bahnschrift, "Segoe UI Variable Display", system-ui, sans-serif;
   font: 14px/1.4 system-ui, sans-serif;
 }
+[data-tube="0"] { --tube: var(--tube-0); }
+[data-tube="1"] { --tube: var(--tube-1); }
+[data-tube="2"] { --tube: var(--tube-2); }
+[data-tube="3"] { --tube: var(--tube-3); }
 * { box-sizing: border-box; }
-body { margin: 0; height: 100vh; overflow: hidden; background: var(--ground); color: var(--text); }
+body {
+  margin: 0; height: 100vh; overflow: hidden; color: var(--text);
+  background:
+    radial-gradient(60vw 55vh at 8% 0%, #7c5cff2b, transparent),
+    radial-gradient(45vw 45vh at 92% 0%, #ff2fb91a, transparent),
+    radial-gradient(65vw 60vh at 100% 100%, #00e5ff1a, transparent),
+    var(--night);
+}
 button, input, textarea { font: inherit; color: inherit; }
-:focus-visible { outline: 2px solid var(--bolt); outline-offset: 2px; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--pink); outline-offset: 2px; }
+kbd { border: 1px solid var(--edge); border-radius: 5px; padding: 1px 6px; font: 12px/1.4 var(--sign); color: var(--muted); }
+[hidden] { display: none !important; }
+
+/* --- The map --- */
 
 /* clip, not hidden: a hidden overflow can still be scrolled, for example by the Tab key. */
 #stage { position: fixed; inset: 0; overflow: clip; cursor: grab; touch-action: none; }
 #stage.dragging, #stage.dragging .card { cursor: grabbing; }
-#world, #links, #cards { position: absolute; top: 0; left: 0; width: 0; height: 0; }
+#world, #cards { position: absolute; top: 0; left: 0; width: 0; height: 0; }
 #world { transform-origin: 0 0; will-change: transform; }
+/* Wide enough for every zoom: it moves by one square at most, but it also grows and shrinks. */
+#ground { position: absolute; top: -150vmax; left: -150vmax; width: 400vmax; height: 400vmax; transform-origin: 150vmax 150vmax; background-size: 80px 80px; image-rendering: smooth; pointer-events: none; will-change: transform; }
+#links { position: absolute; top: 0; left: 0; transform-origin: 0 0; pointer-events: none; image-rendering: smooth; }
+/* A sheet of glass over the map, or cards light up as they fly by under the mouse. */
+.zooming #stage::after { content: ""; position: absolute; inset: 0; }
 
-/* Cards have a fixed size and are placed by transform, so moving one never causes layout. */
+/* Cards have a fixed size and are placed by translate, so moving one never causes layout.
+ * The tube is the edge of the card itself, which its face leaves free. With 300 cards on the
+ * map, a border or a shadow in its place takes the graphics chip longer than all the rest. */
 .card {
-  position: absolute; top: 0; left: 0; width: 320px; height: 200px;
-  contain: strict; overflow: hidden; border-radius: 10px;
-  background: var(--card); box-shadow: 0 0 0 1px var(--line); cursor: pointer; user-select: none;
+  position: absolute; top: 0; left: 0; width: 320px; height: 200px; contain: layout size;
+  border-radius: 14px; background: var(--tube); box-shadow: 0 0 22px -3px var(--tube);
+  cursor: pointer; user-select: none; transition: scale 240ms var(--spring);
 }
-.card:hover { box-shadow: 0 0 0 2px var(--muted); }
-.card.current { box-shadow: 0 0 0 3px var(--bolt); }
-.card.dragging { z-index: 1; box-shadow: 0 0 0 2px var(--muted), 0 12px 32px #0008; }
-.tidying .card, .tidying .link { transition: transform 220ms cubic-bezier(0.2, 0, 0, 1); }
-/* 1px wide and stretched to its length by transform. */
-.link { position: absolute; top: -2px; left: 0; width: 1px; height: 4px; transform-origin: 0 50%; background: var(--line); }
-/* White is where the keyboard is, yellow the page you came from. At first they are the same card. */
-.card:focus-visible { outline: 3px solid var(--text); }
-.card.current:focus-visible { outline: none; }
-.shot { height: 168px; display: grid; place-items: center; background: #2a2f39; }
+.face { position: absolute; inset: 1.5px; overflow: hidden; border-radius: 12.5px; background: var(--panel); }
+/* The light that comes and goes. Only its opacity changes, which costs nothing. */
+.card::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: 14px; box-shadow: 0 0 44px 4px var(--tube); opacity: 0; transition: opacity 160ms; }
+.card:is(:hover, :focus-visible, .current, .dragging)::before { opacity: 1; }
+.card:is(:hover, :focus-visible) { z-index: 1; scale: 1.03; }
+.card:focus-visible { outline: 2px solid var(--text); outline-offset: 5px; }
+.card.current { z-index: 1; background: #fff; }
+.current .face { inset: 3px; border-radius: 11px; }
+.card.dragging { z-index: 2; scale: 1.05; }
+.card.sleeping { --tube: #3d3670; box-shadow: none; }
+.sleeping .shot { opacity: .4; }
+.shot { height: 168px; display: grid; place-items: center; background: linear-gradient(#1b1734, #100d20); }
 /* "smooth" leaves the shrinking to the graphics card. Otherwise Firefox decodes every picture
    again for every new size, and with 300 cards that takes longer than the whole zoom. */
 .shot img { width: 320px; height: 168px; object-fit: cover; object-position: top; pointer-events: none; image-rendering: smooth; }
-.letter { font-size: 64px; font-weight: 600; color: var(--muted); }
-.sleeping .shot { opacity: .45; }
+.letter { font: 600 72px/1 var(--sign); color: var(--tube); }
+.sleeping .letter { color: var(--muted); }
 /* Lies over the bottom of the picture when it grows, so nothing else has to move. */
 .title {
-  position: absolute; inset: auto 0 0 0; margin: 0; padding: 0 12px; line-height: 32px; background: var(--card);
+  position: absolute; inset: auto 0 0 0; margin: 0; padding: 0 12px; line-height: 31px; background: var(--panel);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-[data-zoom=far] .title { font-size: 22px; line-height: 44px; }
-[data-zoom=farther] .title { font-size: 38px; line-height: 64px; }
-.audible .title::before { content: "♪ "; color: var(--bolt); }
-.actions { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; opacity: 0; }
+.audible .title::before { content: "♪ "; color: var(--tube); }
+.actions { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; opacity: 0; transition: opacity 120ms; }
 .card:hover .actions, .actions:focus-within { opacity: 1; }
-.actions button { border: 0; border-radius: 6px; padding: 4px 10px; background: #14161be6; cursor: pointer; }
-.actions button:hover { background: #000; }
+.actions button { border: 1px solid var(--edge); border-radius: 8px; padding: .2em .7em; background: #07060fe6; }
+.actions button:hover { border-color: var(--pink); color: #fff; background: #3a0d2c; }
 
-#empty { position: fixed; inset: 0; margin: auto; height: 2em; text-align: center; color: var(--muted); pointer-events: none; }
-kbd { border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; font: inherit; }
-#controls { position: fixed; left: 16px; bottom: 16px; display: flex; gap: 8px; transition: opacity 120ms; }
-.bare #controls { opacity: 0; } /* the first and last frame of a zoom have to look like the page */
-/* A sheet of glass over the map, or cards light up as they fly by under the mouse. */
-.zooming::after { content: ""; position: fixed; inset: 0; }
-#controls button { border: 0; border-radius: 8px; padding: 8px 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line); color: var(--muted); cursor: pointer; }
-#controls button:hover { color: var(--text); }
+/* From far away, words and tubes get larger, or nothing of them would be left. */
+[data-zoom=far] .title { font-size: 22px; line-height: 44px; }
+[data-zoom=far] .face { inset: 2.5px; }
+[data-zoom=far] .actions { font-size: 20px; }
+[data-zoom=farther] .title { font-size: 38px; line-height: 64px; }
+[data-zoom=farther] .face { inset: 5px; border-radius: 9px; }
+[data-zoom=farther] .actions { font-size: 34px; }
+[data-zoom=farther] [data-action=block] { display: none; }
+:is([data-zoom=far], [data-zoom=farther]) .current .face { inset: 6px; border-radius: 8px; }
 
-dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); padding: 0; }
-dialog::backdrop { background: #0008; }
-#palette { width: min(640px, 90vw); margin-top: 20vh; }
-#palette-input { width: 100%; border: 0; outline: 0; background: none; padding: 18px 20px 8px; font-size: 20px; }
-#palette-hint { display: block; min-height: 2.6em; padding: 0 20px 16px; color: var(--muted); overflow-wrap: anywhere; }
-#settings form { width: min(420px, 90vw); padding: 24px; display: grid; gap: 8px; }
-#settings h1 { margin: 0 0 8px; font-size: 20px; }
-#settings p { margin: 0 0 12px; color: var(--muted); }
-#settings input, #settings textarea { border: 1px solid var(--line); border-radius: 6px; background: var(--ground); padding: 8px 10px; }
-#settings textarea { resize: vertical; }
-#settings menu { display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; }
-#settings button { border: 0; border-radius: 6px; padding: 8px 16px; background: var(--line); cursor: pointer; }
-#settings button.primary { background: var(--bolt); color: #14161b; font-weight: 600; }
+/* A new page has nothing to show yet, so its card becomes an empty dark window. */
+.opening :is(.letter, .title) { opacity: 0; transition: opacity 120ms; }
+.opening .shot { height: 100%; }
 
 /* The page itself during a zoom: as wide as its card, and as high as the window's shape asks. */
-#flip { position: absolute; top: 0; left: 0; z-index: 2; width: 320px; pointer-events: none; }
+#flip { position: absolute; top: 0; left: 0; z-index: 3; width: 320px; pointer-events: none; }
 #flip img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
-[hidden] { display: none !important; }
+
+/* --- On top of the map --- */
+
+/* Every panel has a neon edge that runs from cyan to pink. */
+#dock, dialog {
+  border: 1px solid transparent;
+  background: linear-gradient(var(--panel), var(--panel)) padding-box, linear-gradient(100deg, var(--tube-0), var(--tube-1) 50%, var(--tube-2)) border-box;
+  box-shadow: 0 0 34px -8px var(--tube-1), 0 12px 40px #0009;
+}
+#dock {
+  position: fixed; inset: auto auto 18px 50%; translate: -50% 0; display: flex; gap: 4px; padding: 5px;
+  border-radius: 999px; white-space: nowrap; transition: opacity 140ms, translate 320ms var(--spring);
+}
+.bare #dock { opacity: 0; translate: -50% 16px; } /* the first and last frame of a zoom have to look like the page */
+#dock button { border: 0; border-radius: 999px; padding: 7px 16px; background: none; color: var(--muted); font-family: var(--sign); transition: background-color 120ms, color 120ms; }
+#dock button:hover { background: var(--raised); color: var(--text); }
+#dock .main { color: var(--text); }
+#update-open::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 9px; border-radius: 50%; background: var(--volt); box-shadow: 0 0 10px 1px var(--volt); }
+#dock #update-open { color: var(--volt); }
+
+#empty { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; color: var(--muted); pointer-events: none; }
+#empty strong { font: 600 96px/1.1 var(--sign); color: #fff; text-shadow: 0 0 10px var(--tube-0), 0 0 34px var(--tube-0), 0 0 90px var(--tube-2); }
+
+/* A closed dialog leaves the top layer at once, together with its ::backdrop. So both panels
+ * stay where they are by themselves while they fade, and the dark veil is an element of its own. */
+#scrim { position: fixed; inset: 0; z-index: 4; background: #05040bb3; opacity: 0; pointer-events: none; transition: opacity 160ms; }
+body:has(dialog[open]) #scrim { opacity: 1; }
+dialog::backdrop { background: none; }
+dialog {
+  position: fixed; inset: 0; z-index: 5; margin: auto; padding: 0; border-radius: 18px; color: var(--text);
+  opacity: 0; translate: 0 -10px; scale: .98; pointer-events: none;
+  transition: opacity 110ms, translate 240ms var(--spring), scale 240ms var(--spring), display 240ms allow-discrete;
+}
+dialog[open] { opacity: 1; translate: 0; scale: 1; pointer-events: auto; }
+@starting-style {
+  dialog[open] { opacity: 0; translate: 0 -10px; scale: .98; }
+}
+
+#palette { width: min(760px, 92vw); margin-top: 13vh; overflow: hidden; }
+#palette-input { width: 100%; border: 0; outline: 0; background: none; padding: 20px 24px; font: 22px/1.3 var(--sign); caret-color: var(--pink); }
+#palette-input::placeholder { color: var(--muted); opacity: .75; }
+/* Always the same height, so that nothing jumps while you type. */
+.results { display: grid; grid-template-columns: 1fr auto; height: min(372px, 52vh); border-top: 1px solid var(--edge); }
+#palette-list { position: relative; overflow: auto; padding: 6px 10px 12px; scrollbar-color: var(--edge) transparent; }
+.section { margin: 0; padding: 10px 14px 4px; font: 12px/1.4 var(--sign); letter-spacing: .04em; color: var(--muted); }
+.row { position: relative; display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 14px; cursor: pointer; }
+.name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #d9d6f5; }
+.row[aria-selected=true] .name { color: #fff; }
+.host { max-width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 13px; }
+/* The same signs as on the map: a lit lamp is a page that is awake. */
+.lamp { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--tube); box-shadow: 0 0 9px 1px var(--tube); }
+.sleeping .lamp, .visited .lamp { background: none; box-shadow: inset 0 0 0 1.5px var(--muted); }
+:is(.url, .search, .close) .lamp { background: var(--pink); box-shadow: 0 0 9px 1px var(--pink); }
+/* Where Enter leads. */
+.light {
+  --tube: var(--pink);
+  position: absolute; top: 0; left: 10px; right: 10px; height: 40px; border-radius: 10px;
+  background: color-mix(in srgb, var(--tube) 20%, var(--panel)); box-shadow: inset 0 0 0 1px var(--tube), 0 0 18px -6px var(--tube);
+  transition: translate 200ms var(--spring);
+}
+#palette-preview { align-self: start; width: 260px; height: 146px; margin: 16px 18px 0 6px; border-radius: 10px; object-fit: cover; object-position: top; box-shadow: 0 0 0 1px var(--edge), 0 0 26px -6px var(--tube-1); }
+.results .empty { grid-column: 1 / -1; grid-row: 1; margin: 0; place-self: center; padding: 0 40px; color: var(--muted); text-align: center; }
+#palette footer { padding: 9px 24px; border-top: 1px solid var(--edge); font: 13px/1.6 var(--sign); color: var(--muted); }
+#palette footer kbd:not(:first-child, :nth-child(2)) { margin-left: 14px; }
+
+.panel { width: min(440px, 92vw); }
+.panel form { padding: 26px; display: grid; gap: 8px; }
+.panel h1 { margin: 0 0 8px; font: 600 24px/1.2 var(--sign); }
+.panel :is(p, ol) { margin: 0 0 12px; color: var(--muted); }
+.panel ol { padding-left: 20px; display: grid; gap: 8px; }
+.panel b { color: var(--text); font-weight: 600; }
+#settings :is(input, textarea) { border: 1px solid var(--edge); border-radius: 10px; background: var(--night); padding: 9px 12px; }
+#settings :is(input, textarea):focus { outline: 0; border-color: var(--pink); box-shadow: 0 0 16px -4px var(--pink); }
+#settings textarea { resize: vertical; }
+.panel menu { display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; }
+.panel button { border: 1px solid var(--edge); border-radius: 999px; padding: 8px 20px; background: none; font-family: var(--sign); }
+.panel button:hover { background: var(--raised); }
+.panel button.main { border-color: transparent; background: var(--pink); color: #1c0413; font-weight: 600; box-shadow: 0 0 22px -4px var(--pink); }

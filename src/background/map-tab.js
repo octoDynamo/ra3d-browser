@@ -13,24 +13,35 @@ export function getCanvasTab(windowId) {
   return pending.get(windowId);
 }
 
+const made = new Map(); // windowId -> the map made last; at first its tab has no address to know it by
+
 async function findOrCreate(windowId) {
-  const maps = (await browser.tabs.query({ windowId })).filter(isCanvas);
+  const maps = (await browser.tabs.query({ windowId })).filter((t) => isCanvas(t) || t.id === made.get(windowId));
   // An unloaded map cannot answer, and a second one has no use.
   const map = maps.find((t) => t.active) ?? maps.find((t) => !t.discarded);
   const rest = maps.filter((t) => t !== map).map((t) => t.id);
   if (rest.length) await browser.tabs.remove(rest);
   if (map) return map.id;
   if ((await browser.windows.get(windowId)).type !== 'normal') return null;
-  return (await browser.tabs.create({ url: CANVAS_URL(), windowId, active: false })).id;
+  const { id } = await browser.tabs.create({ url: CANVAS_URL(), windowId, active: false });
+  made.set(windowId, id);
+  return id;
 }
 
-/** Sends to one map and returns its answer, or null if it never answers. */
+const PATIENCE = 3000; // ms; every key press waits for the one before it, so none may wait forever
+
+/** Sends to one map and returns its answer, or null if none comes in time. */
 export async function sendToMap(tabId, message) {
-  // Retries, because a map created a moment ago is not listening yet.
-  for (let i = 0; i < 40; i++) {
-    const reply = await browser.tabs.sendMessage(tabId, message).catch(() => null);
-    if (reply) return reply;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  return null;
+  let late = false;
+  const limit = new Promise((r) => setTimeout(r, PATIENCE)).then(() => ((late = true), null));
+  const ask = async () => {
+    // Retries, because a map created a moment ago is not listening yet.
+    while (!late) {
+      const reply = await browser.tabs.sendMessage(tabId, message).catch(() => null);
+      if (reply) return reply;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return null;
+  };
+  return Promise.race([ask(), limit]);
 }

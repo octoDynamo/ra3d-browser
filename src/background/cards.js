@@ -2,7 +2,7 @@
 // cardId in the session store, and that value (never the tab id) is the identity.
 import { isBlank, isCapturable } from '../shared/sensitive.js';
 import { MSG } from '../shared/messages.js';
-import { isFree, isUntouched, placeNewCard, tidy } from './layout.js';
+import { isFree, isUntouched, placeNewCard, tidy, tubeFor } from './layout.js';
 import { deleteThumb, loadLayout, saveLayout } from './store.js';
 
 export const CANVAS_URL = () => browser.runtime.getURL('canvas.html');
@@ -62,6 +62,8 @@ async function attachAll(layout) {
   for (const card of Object.values(layout.cards)) {
     // Nothing can reopen an about: page, so it cannot sleep.
     if (isBlank(card.url) || (card.tabId === null && !isCapturable(card.url))) drop(layout, card);
+    // Cards from before version 0.3 have no colour yet.
+    card.tube ??= tubeFor(Object.values(layout.cards), card.parentId);
   }
 }
 
@@ -108,7 +110,12 @@ async function ensureIn(layout, tab) {
   const opener = tab.openerTabId === undefined ? undefined : await storedId(tab.openerTabId);
   const parentId = [closed?.parentId, opener].find((id) => layout.cards[id]) ?? null;
   const { x, y } = closed && isFree(others, closed) ? closed : placeNewCard(others, parentId);
-  const card = { cardId, tabId: tab.id, x, y, title: tab.title ?? '', url: shorten(tab.url), parentId, updatedAt: Date.now() };
+  return addCard(layout, tab, { cardId, x, y, parentId, title: tab.title ?? '', url: shorten(tab.url) });
+}
+
+async function addCard(layout, tab, { cardId, x, y, parentId, title, url }) {
+  const tube = tubeFor(Object.values(layout.cards), parentId);
+  const card = { cardId, tabId: tab.id, x, y, title, url, parentId, tube, updatedAt: Date.now() };
   layout.cards[cardId] = card;
   await browser.sessions.setTabValue(tab.id, 'cardId', cardId);
   return card;
@@ -169,6 +176,24 @@ export const wakeCard = (cardId, windowId) =>
     await browser.sessions.setTabValue(tab.id, 'cardId', cardId);
     card.tabId = tab.id;
     return tab.id;
+  });
+
+/**
+ * Opens a new page behind the map. Its card is there at once, before anything is loaded, so
+ * that the map can zoom into it meanwhile.
+ * @param {{url?: string, text?: string, title?: string}} target an address, or a text to search for
+ * @returns {Promise<string|null>} the cardId
+ */
+export const openCard = ({ url, text, title }, windowId) =>
+  mutate(async (layout) => {
+    if (!text && !isCapturable(url)) return null;
+    const tab = await browser.tabs.create({ windowId, active: false, ...(text ? {} : { url }) });
+    if (text) await browser.search.query({ text, tabId: tab.id });
+    const place = placeNewCard(Object.values(layout.cards), null);
+    const card = await addCard(layout, tab, {
+      cardId: crypto.randomUUID(), ...place, parentId: null, title: title ?? text ?? '', url: text ? '' : shorten(url),
+    });
+    return card.cardId;
   });
 
 export const getCards = () => mutate((layout) => Object.values(layout.cards));

@@ -12,8 +12,7 @@ export const MSG = {
   TIDY: 'tidy',
   CLOSE_CARD: 'close-card',
   CLOSE_LAST: 'close-last',
-  OPEN_URL: 'open-url',
-  SEARCH: 'search',
+  OPEN_PAGE: 'open-page',
   SAVE_SETTINGS: 'save-settings',
   BLOCK_SITE: 'block-site',
 };

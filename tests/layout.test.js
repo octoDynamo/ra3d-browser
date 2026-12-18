@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { isUntouched, placeNewCard, tidy } from '../src/background/layout.js';
+import { isUntouched, placeNewCard, tidy, tubeFor } from '../src/background/layout.js';
 import { CARD_W, CARD_H, GAP } from '../src/shared/types.js';
 
 const card = (cardId, x, y, parentId = null) => ({ cardId, x, y, parentId });
@@ -74,6 +74,19 @@ test('tidy survives cards that are each other\'s parent', () => {
   const cards = [card('a', 0, 0, 'b'), card('b', 0, 0, 'a')];
   tidy(cards);
   expect(anyOverlap(cards)).toBe(false);
+});
+test('pages opened from each other share a colour, others take turns', () => {
+  const cards = [];
+  const add = (cardId, parentId = null) => cards.push({ ...card(cardId, 0, 0, parentId), tube: tubeFor(cards, parentId) });
+  add('a');
+  add('b');
+  add('a1', 'a');
+  add('a2', 'a1');
+  add('c');
+  add('d');
+  add('e');
+  add('lost', 'closed long ago');
+  expect(Object.fromEntries(cards.map((c) => [c.cardId, c.tube]))).toEqual({ a: 0, b: 1, a1: 0, a2: 0, c: 2, d: 3, e: 0, lost: 1 });
 });
 test('a hand-placed card is recognised', () => {
   expect(isUntouched(grow(20))).toBe(true);

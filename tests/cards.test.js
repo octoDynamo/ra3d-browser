@@ -134,3 +134,28 @@ test('the one-time tidy leaves a hand-made layout alone', async () => {
   await cards.tidyCards({ onlyIfUntouched: true });
   expect((await cards.getCards())[0]).toMatchObject({ x: 12, y: 34 });
 });
+test('a page opened from the map has its card at once, before anything is loaded', async () => {
+  await cards.ensureCard(b._tabs[0]);
+  const cardId = await cards.openCard({ url: 'https://new.example/', title: 'New' }, 1);
+  expect(b.tabs.create).toHaveBeenCalledWith({ windowId: 1, active: false, url: 'https://new.example/' });
+  const tabId = b._tabs.at(-1).id;
+  expect((await cards.getCards()).find((c) => c.cardId === cardId)).toMatchObject({ tabId, title: 'New', url: 'https://new.example/', parentId: null });
+  await cards.ensureCard(b._tabs.at(-1)); // the onCreated event
+  expect(await cards.getCards()).toHaveLength(2);
+});
+test('a search gets a card that is called like the search', async () => {
+  const cardId = await cards.openCard({ text: 'night trains' }, 1);
+  const tab = b._tabs.at(-1);
+  expect(b.search.query).toHaveBeenCalledWith({ text: 'night trains', tabId: tab.id });
+  expect(await cards.getCards()).toMatchObject([{ cardId, tabId: tab.id, title: 'night trains' }]);
+});
+test.each(['javascript:alert(1)', 'file:///C:/a.txt', 'about:config', undefined])('openCard refuses %s', async (url) => {
+  expect(await cards.openCard({ url }, 1)).toBe(null);
+  expect(b.tabs.create).not.toHaveBeenCalled();
+});
+test('cards from an older version get a colour when ra3d starts', async () => {
+  b = fakeBrowser([]);
+  await saveLayout({ cards: { A: saved('A', 5), B: saved('B', 6), C: saved('C', 7, { parentId: 'B' }) } });
+  await cards.reattachAll();
+  expect(Object.values((await loadLayout()).cards).map((c) => c.tube)).toEqual([0, 1, 1]);
+});

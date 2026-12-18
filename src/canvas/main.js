@@ -5,11 +5,15 @@ import { toBlob } from '../shared/image.js';
 import { MSG } from '../shared/messages.js';
 import { CARD_W } from '../shared/types.js';
 import { createCamera } from './camera.js';
+import { paintGround } from './ground.js';
+import { createLinks } from './links.js';
+import { animate } from './motion.js';
 import { setupPalette } from './palette.js';
 import { CLICK_SLOP, setupPointer } from './pointer.js';
-import { nodeFor, renderCards } from './render.js';
-import { stopAnimations, zoomInto, zoomOut } from './transition.js';
-import { fillWith, fitAll, neighbor, reveal, toTransform, zoomAt } from './viewport.js';
+import { currentLines, flicker, isSliding, nodeFor, renderCards } from './render.js';
+import { room, setRoom } from './room.js';
+import { WEEK, isOld, madeOn } from './update.js';
+import { MAX_SCALE, fillWith, fitAll, keepInSight, neighbor, reveal, zoomAt } from './viewport.js';
 
 const $ = (id) => document.getElementById(id);
 const [stage, world, picture] = [$('stage'), $('world'), $('flip')];
@@ -19,45 +23,69 @@ const ask = (type, data = {}) => browser.runtime.sendMessage({ type, ...data });
 let state = { cards: [], settings: null, currentId: null };
 const cardOf = (cardId) => state.cards.find((c) => c.cardId === cardId);
 const thumbs = new Map(); // cardId -> object URL of its small picture
+const unseen = new Set(); // cards that were added while the map was hidden
 
-// Is the map what this window shows? document.hidden learns that a tab was left only a third
-// of a second later, and a person can be back before that. So listen to the browser as well.
+// Is the map the tab that this window shows? document.hidden means something else: it is also
+// true while the window is minimised, and learns only a third of a second later that the tab
+// was left. A person can be back before that.
 const me = await browser.tabs.getCurrent();
-let shown = !document.hidden;
+let shown = me.active;
 let onShown = () => {};
 function setShown(now) {
   if (now === shown) return;
   shown = now;
   if (!now) return;
   if (leaving) settle(); // back so soon that the zoom into the page was not cleared away yet
+  hand.arrive();
   onShown();
+  remind();
+  [...unseen].slice(0, 12).forEach((id, i) => nodeFor(id) && flicker(nodeFor(id), 150 + i * 60));
+  unseen.clear();
 }
 browser.tabs.onActivated.addListener(({ tabId, windowId }) => windowId === me.windowId && setShown(tabId === me.id));
 
 // --- View ------------------------------------------------------------------------
 
-// Titles would be too small to read when zoomed out, so they grow in two steps.
-const camera = createCamera(world, ({ scale }) => {
-  const zoom = scale < 0.35 ? 'farther' : scale < 0.65 ? 'far' : 'near';
+const colors = ['--tube-0', '--tube-1', '--tube-2', '--tube-3'];
+const links = createLinks($('links'), colors.map((name) => getComputedStyle(document.documentElement).getPropertyValue(name)));
+const drawLines = () => links.draw(looked, currentLines());
+let looked = { x: 0, y: 0, scale: 1 }; // the view of the map that everything is drawn for
+let resting = 0;
+
+const camera = createCamera(world, $('ground'), (view) => {
+  if (view.scale > MAX_SCALE) return; // inside a page: nothing of the map can be seen
+  looked = view;
+  // Titles would be too small to read when zoomed out, so they grow in two steps.
+  const zoom = view.scale < 0.35 ? 'farther' : view.scale < 0.65 ? 'far' : 'near';
   if (world.dataset.zoom !== zoom) world.dataset.zoom = zoom;
+  if (!links.shows(view)) drawLines();
+  // Once it is still, the lines may take the time to be perfectly sharp.
+  clearTimeout(resting);
+  resting = setTimeout(() => links.shows(looked, 1.01) || drawLines(), 120);
 });
 let autoFit = true; // show everything until the person pans or zooms; Ctrl+0 turns it back on
 
-/** Points the view at everything, or at least at the current card. */
-const aimAt = () => {
+/** Points a view at everything, or at least at the current card. */
+const aimAt = (view = camera.goal) => {
   const current = cardOf(state.currentId);
-  if (autoFit) return fitAll(state.cards, innerWidth, innerHeight);
-  return current ? reveal(camera.goal, current, innerWidth, innerHeight) : camera.goal;
+  if (autoFit) return fitAll(state.cards, room.width, room.height);
+  return current ? reveal(view, current, room.width, room.height) : view;
 };
-async function fit() {
-  await zooming;
+function fit() {
   autoFit = true;
   camera.glide(aimAt());
 }
-async function zoomBy(factor) {
-  await zooming;
+function zoomBy(factor) {
   autoFit = false;
-  camera.glide(zoomAt(camera.goal, innerWidth / 2, innerHeight / 2, factor));
+  camera.glide(zoomAt(camera.goal, room.width / 2, room.height / 2, factor));
+}
+
+let bending = 0;
+/** Draws the lines again, and goes on doing so while cards slide, so that the lines go along. */
+function bendLines() {
+  cancelAnimationFrame(bending);
+  drawLines();
+  if (isSliding()) bending = requestAnimationFrame(bendLines);
 }
 
 // --- Data --------------------------------------------------------------------------
@@ -83,9 +111,11 @@ async function show(next, changedThumb) {
   }
   await Promise.all([...ids].filter((id) => id === changedThumb || !thumbs.has(id)).map(loadThumb));
   state = next;
+  const born = renderCards($('cards'), state, thumbs, shown);
+  if (!shown) born.forEach((id) => unseen.add(id));
   // Refitting under the person's eyes would be a jump, so only do it while nobody looks.
-  if (!shown) camera.jump(aimAt());
-  renderCards($('cards'), state, thumbs);
+  if (!shown && !zooming && !leaving) camera.jump(aimAt());
+  bendLines();
   $('empty').hidden = state.cards.length > 0;
 }
 
@@ -109,6 +139,10 @@ function refresh(thumb) {
 
 // --- Zooming to and from a page -------------------------------------------------------
 
+// The map is one big sheet, and the picture of the page lies on it, exactly over its card. So
+// the camera has to move only once for both, and the two cannot drift apart.
+const FLIGHT = 260; // ms; nine tenths of the way are over after 100
+
 /** An image that can be drawn at once. */
 async function decode(url) {
   const img = new Image();
@@ -130,103 +164,149 @@ function keepSharp(cardId, dataUrl) {
 }
 const prepare = (cardId) => keepSharp(cardId, ask(MSG.PREPARE_CARD, { cardId }));
 
+let covered = null; // the card under the picture
 /** Lays a picture of the whole window over a card, whose own picture is cropped and small. */
-function cover({ x, y }, img) {
+function cover({ cardId, x, y }, img) {
+  covered = cardId;
   picture.style.transform = `translate(${x}px, ${y}px)`;
-  picture.style.height = `${(CARD_W * innerHeight) / innerWidth}px`;
+  picture.style.height = `${(CARD_W * room.height) / room.width}px`;
   picture.replaceChildren(...(img ? [img] : []));
+}
+function uncover() {
+  covered = null;
+  picture.getAnimations().forEach((a) => a.cancel());
+  picture.replaceChildren();
+}
+function fade(from, to, duration, delay = 0) {
+  picture.getAnimations().forEach((a) => a.cancel());
+  return animate(picture, { opacity: [from, to] }, duration, { delay, easing: 'linear', fill: 'both' });
 }
 
 let zooming = null; // the zoom that is running
 let leaving = false; // into a page; its last frame stays until the page has taken its place
+let home = null; // how the map looked before it was left
 
-/** @param {() => Promise<boolean>} run resolves to whether the map was left */
+/**
+ * A zoom can be interrupted by the next one. Only the latest may clean up.
+ * @param {(isLatest: () => boolean) => Promise<boolean>} run resolves to whether the map was left
+ */
 function zoom(run) {
   document.body.classList.add('zooming', 'bare');
-  zooming = run().catch((e) => console.error('ra3d:', e)).then((left) => {
+  const mine = run(() => zooming === mine).catch((e) => console.error('ra3d:', e)).then((left) => {
+    if (zooming !== mine) return;
     zooming = null;
     if (left !== true) settle();
   });
-  return zooming;
+  zooming = mine;
+  return mine;
 }
 /** Takes away what a zoom has left behind. */
 function settle() {
-  leaving = false;
-  camera.jump(camera.view);
-  stopAnimations(world, picture);
-  picture.replaceChildren();
   document.body.classList.remove('zooming', 'bare');
+  if (!leaving) return;
+  leaving = false;
+  uncover();
+  document.querySelector('.opening')?.classList.remove('opening');
+  camera.jump(home);
 }
 
 /** Gets ready while the page is still there and answers; the zoom plays once the map is shown. */
-async function enter({ state: next, from, image, palette }) {
+async function enter({ state: next, from, image, palette, size }) {
   await zooming;
   settle();
+  setRoom(size.width, size.height);
   closeDialogs();
   if (image) keepSharp(from, image);
   await running; // it may still bring an older state
   await show(next);
   const card = cardOf(from);
+  home = aimAt();
   if (card) {
     cover(card, await (image ? sharp.img : thumbImage(from)));
-    world.style.transform = toTransform(fillWith(card, innerWidth)); // the first frame looks like the page
+    fade(1, 1, 0);
+    camera.jump(fillWith(card, room.width)); // the first frame looks like the page
   }
   if (palette) openPalette({ fromPage: true }); // before the switch, so that not one key is lost
-  zoom(async () => {
+  zoom(async (isLatest) => {
     await new Promise((resolve) => {
       onShown = resolve;
       setTimeout(resolve, 2000); // should the switch fail, the map must not stay stuck
     });
-    document.body.classList.remove('bare'); // the buttons fade in meanwhile
+    if (!isLatest()) return false;
+    document.body.classList.remove('bare'); // the buttons come in meanwhile
     focusCurrent(); // the keyboard does not have to wait for the zoom
-    if (card) await zoomOut(world, picture, card, camera.view);
+    if (!card) return false;
+    // The picture has the window's shape and the card does not quite, so one melts into the other.
+    fade(1, 0, 130, 60).finished.then(uncover, () => {}); // unless it is needed again before that
+    await camera.fly(aimAt(home), FLIGHT);
     return false;
   });
 }
 
-async function exitTo(cardId) {
-  await zooming;
+/** @param {{isNew?: boolean}} [how] a new page has nothing to show yet */
+async function exitTo(cardId, { isNew = false } = {}) {
   const card = cardOf(cardId);
   if (leaving || !card) return;
   if (card.elsewhere) return void ask(MSG.ACTIVATE_CARD, { cardId }); // that window comes to the front
   leaving = true;
+  if (camera.goal.scale <= MAX_SCALE) home = camera.goal;
   closeDialogs();
-  if (sharp.cardId !== cardId) prepare(cardId);
+  if (!isNew && sharp.cardId !== cardId) prepare(cardId);
   await zoom(async () => {
-    camera.jump(camera.view); // ends a glide
-    // The sharp picture if the press on the card left enough time for it; else it takes
-    // over from the small one on the way.
-    const ready = await Promise.race([sharp.img, null]);
-    cover(card, ready ?? (await thumbImage(cardId)));
-    if (!ready) sharp.img.then((img) => img && leaving && cover(card, img));
-    await zoomInto(world, picture, card, camera.view);
+    if (isNew) {
+      uncover();
+      nodeFor(cardId).el.classList.add('opening');
+    } else if (covered === cardId) {
+      fade(getComputedStyle(picture).opacity, 1, 90); // there and back: the picture is still there
+    } else {
+      // The sharp picture if the press on the card left enough time for it; else it takes
+      // over from the small one on the way.
+      const ready = await Promise.race([sharp.img, null]);
+      const first = ready ?? (await thumbImage(cardId));
+      cover(card, first);
+      if (!ready) sharp.img.then((img) => img && leaving && cover(card, img));
+      fade(0, 1, 90);
+    }
+    await camera.fly(fillWith(card, room.width), FLIGHT);
     return ask(MSG.ACTIVATE_CARD, { cardId });
   });
 }
-async function exitMap() {
-  await zooming;
-  if (shown) await exitTo(state.currentId);
-}
+const exitMap = () => exitTo(state.currentId);
 
 function focusCurrent() {
   if (dialogOpen()) return; // the person is typing there
   nodeFor(state.currentId)?.el.focus({ preventScroll: true });
 }
 
-// --- Palette and settings ----------------------------------------------------------------
+// --- Palette, settings, update -----------------------------------------------------------
 
 const dialogOpen = () => document.querySelector('dialog[open]') !== null;
 const closeDialogs = () => document.querySelectorAll('dialog[open]').forEach((d) => d.close('cancel'));
+
+/** Opens a page that is not on the map yet: it gets its card first, and the map zooms into that. */
+async function open(target) {
+  const cardId = await ask(MSG.OPEN_PAGE, target);
+  if (!cardId) return;
+  await refresh();
+  await exitTo(cardId, { isNew: true });
+}
 
 let paletteFromPage = false;
 const leavePalette = () => {
   if (paletteFromPage) exitMap(); // it was opened on a page, so that is where Esc leads
 };
-const showPalette = setupPalette($('palette'), ({ type, value }) => {
-  if (type === 'url') ask(MSG.OPEN_URL, { url: value });
-  else if (type === 'search') ask(MSG.SEARCH, { text: value });
-  else ask(MSG.CLOSE_LAST);
-}, leavePalette);
+const showPalette = setupPalette($('palette'), {
+  map: () => state,
+  picture: (cardId) => thumbs.get(cardId),
+  visited: (text) => browser.history.search({ text, startTime: 0, maxResults: 60 }),
+  onRun({ type, value, title }) {
+    if (type === 'page') exitTo(value);
+    else if (type === 'close') ask(MSG.CLOSE_LAST);
+    else if (type === 'search') open({ text: value });
+    else open({ url: value, title });
+  },
+  onEscape: leavePalette,
+});
 function openPalette({ fromPage = false, text } = {}) {
   closeDialogs();
   paletteFromPage = fromPage;
@@ -239,12 +319,15 @@ function togglePalette() {
   leavePalette();
 }
 
+function openPanel(panel) {
+  panel.returnValue = '';
+  panel.showModal();
+}
 const settings = $('settings');
 function openSettings() {
   $('keep').value = state.settings.keepInMemory;
   $('blocklist').value = state.settings.blocklist.join('\n');
-  settings.returnValue = '';
-  settings.showModal();
+  openPanel(settings);
 }
 settings.addEventListener('close', async () => {
   if (settings.returnValue !== 'save') return;
@@ -252,21 +335,36 @@ settings.addEventListener('close', async () => {
   state.settings = await ask(MSG.SAVE_SETTINGS, { settings: next });
 });
 
+const update = $('update');
+async function remind() {
+  const [{ buildID }, { quietUntil }] = await Promise.all([
+    browser.runtime.getBrowserInfo(), browser.storage.local.get('quietUntil'),
+  ]);
+  $('made').textContent = new Date(madeOn(buildID)).toLocaleDateString('en-GB', { dateStyle: 'long' });
+  $('update-open').hidden = !isOld(buildID, quietUntil);
+}
+update.addEventListener('close', async () => {
+  if (update.returnValue !== 'later') return;
+  await browser.storage.local.set({ quietUntil: Date.now() + WEEK });
+  remind();
+});
+
 // --- Mouse and keyboard --------------------------------------------------------------------
 
 async function tidyUp() {
-  world.classList.add('tidying'); // cards slide to their new places
   await ask(MSG.TIDY);
-  await refresh();
+  await refresh(); // the cards slide to their new places
   fit();
-  setTimeout(() => world.classList.remove('tidying'), 400);
 }
 
-setupPointer(stage, camera, {
-  isBusy: () => zooming !== null || leaving,
+const hand = setupPointer(stage, camera, {
+  isBusy: () => leaving,
+  isFlying: () => zooming !== null,
+  limit: (view) => keepInSight(view, state.cards, room.width, room.height),
   onMapMove: () => (autoFit = false),
   onCardDown: prepare,
-  onCardClick: exitTo,
+  onCardClick: (cardId) => exitTo(cardId),
+  onCardMoving: bendLines,
   onCardMove(cardId, x, y) {
     const spot = { x, y };
     moves.set(cardId, spot);
@@ -275,17 +373,17 @@ setupPointer(stage, camera, {
   onCardClose: (cardId) => ask(MSG.CLOSE_CARD, { cardId }),
 });
 
-// A click can come before the zoom is over. It is meant for what ends up there.
+// A click on the map can come before the zoom is over. It is meant for what ends up there.
 let early = null;
 addEventListener('pointerdown', (e) => {
-  early = zooming && !leaving && e.button === 0 && !dialogOpen() ? e : null;
+  early = zooming && !leaving && e.button === 0 && stage.contains(e.target) ? e : null;
 }, true);
 addEventListener('click', async (e) => {
   const down = early;
   early = null;
   if (!down || Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) > CLICK_SLOP) return;
   await zooming;
-  const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('.card, #controls button');
+  const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('.card, #dock button');
   if (target?.matches('.card')) exitTo(target.dataset.cardId);
   else target?.click();
 });
@@ -300,6 +398,7 @@ $('cards').addEventListener('click', (e) => {
 $('new-page').addEventListener('click', () => openPalette());
 $('tidy').addEventListener('click', tidyUp);
 $('settings-open').addEventListener('click', openSettings);
+$('update-open').addEventListener('click', () => openPanel(update));
 
 // Firefox's menu for web pages has nothing to offer here, except in text fields.
 addEventListener('contextmenu', (e) => e.target.matches?.('input, textarea') || e.preventDefault());
@@ -339,11 +438,10 @@ function moveFocus(from, dx, dy) {
   const next = from ? neighbor(state.cards, from, dx, dy) : (cardOf(state.currentId) ?? state.cards[0]);
   if (next) nodeFor(next.cardId).el.focus({ preventScroll: true });
 }
-async function bringIntoView(element) {
-  await zooming;
+function bringIntoView(element) {
   const card = cardOf(element.closest('.card').dataset.cardId);
   if (leaving || !card) return;
-  const view = reveal(camera.goal, card, innerWidth, innerHeight);
+  const view = reveal(camera.goal, card, room.width, room.height);
   if (view === camera.goal) return;
   autoFit = false;
   camera.glide(view);
@@ -369,12 +467,18 @@ browser.runtime.onMessage.addListener((m) => {
   }[m.type];
   return run?.();
 });
-await refresh();
+await Promise.all([refresh(), paintGround($('ground')), remind()]);
+unseen.clear();
 camera.jump(aimAt());
-addEventListener('resize', () => autoFit && camera.jump(aimAt()));
+addEventListener('resize', () => {
+  if (!setRoom(innerWidth, innerHeight)) return; // enter() knew it already
+  if (zooming && !leaving) camera.fly(aimAt(), FLIGHT); // such as out of a film in full screen
+  else if (autoFit && !leaving) camera.jump(aimAt());
+  else drawLines();
+});
 document.addEventListener('visibilitychange', () => {
-  setShown(!document.hidden);
-  if (document.hidden && leaving) settle();
+  if (document.hidden) return void (leaving && settle());
+  setShown(true);
   // Closing a page leads here without a zoom; the keyboard should work at once then too.
-  if (!document.hidden && !zooming) focusCurrent();
+  if (!zooming) focusCurrent();
 });

@@ -16,5 +16,6 @@ await Promise.all([
   cp('manifest.json', 'dist/manifest.json'),
   cp('src/canvas/canvas.html', 'dist/canvas.html'),
   cp('src/canvas/canvas.css', 'dist/canvas.css'),
+  cp('src/canvas/map.svg', 'dist/map.svg'),
   cp('browser/icon.svg', 'dist/icon.svg'),
 ]);

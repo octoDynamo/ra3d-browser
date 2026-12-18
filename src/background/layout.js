@@ -1,4 +1,4 @@
-import { CARD_W, CARD_H, GAP } from '../shared/types.js';
+import { CARD_W, CARD_H, GAP, TUBES } from '../shared/types.js';
 
 const STEP_X = CARD_W + GAP;
 const STEP_Y = CARD_H + GAP;
@@ -6,6 +6,12 @@ const STEP_Y = CARD_H + GAP;
 export const isFree = (cards, spot) =>
   !cards.some((c) =>
     spot.x < c.x + CARD_W && spot.x + CARD_W > c.x && spot.y < c.y + CARD_H && spot.y + CARD_H > c.y);
+
+/** The colour of a new card: the one of the page it was opened from, or else the next in turn. */
+export function tubeFor(cards, parentId) {
+  const parent = cards.find((c) => c.cardId === parentId);
+  return parent?.tube ?? cards.filter((c) => !c.parentId && c.tube !== undefined).length % TUBES;
+}
 
 /**
  * Where a new card goes: beside its parent, or in the next free place of the grid when it

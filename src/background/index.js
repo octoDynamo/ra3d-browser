@@ -38,7 +38,12 @@ async function getState(windowId) {
     currentId: all.find((c) => c.tabId === page?.id)?.cardId ?? null,
     cards: all.map((c) => {
       const tab = tabOf.get(c.tabId);
-      return { ...c, elsewhere: tab !== undefined && tab.windowId !== windowId, audible: tab?.audible ?? false };
+      return {
+        ...c,
+        elsewhere: tab !== undefined && tab.windowId !== windowId,
+        audible: tab?.audible ?? false,
+        seen: tab?.lastAccessed ?? c.updatedAt,
+      };
     }),
   };
 }
@@ -56,7 +61,8 @@ async function enterMap(tab, palette) {
     getState(tab.windowId),
   ]);
   // The map answers once the picture is decoded, so the switch shows no gap.
-  await sendToMap(mapId, { type: MSG.ENTER_MAP, state, from: card?.cardId ?? null, image, palette });
+  const size = { width: tab.width, height: tab.height }; // see src/canvas/room.js
+  await sendToMap(mapId, { type: MSG.ENTER_MAP, state, from: card?.cardId ?? null, image, palette, size });
   photographed = tab.id;
   await browser.tabs.update(mapId, { active: true });
   quiet(shot.then((late) => late.image && saveThumb(tab, late.image)));
@@ -179,6 +185,7 @@ browser.tabs.onUpdated.addListener((tabId, change, tab) => {
 }, { properties: ['title', 'url', 'audible', 'status'] });
 browser.tabs.onActivated.addListener((info) => void quiet(onActivated(info)));
 browser.commands.onCommand.addListener(onCommand);
+browser.action.onClicked.addListener((tab) => onCommand('toggle-map', tab)); // the button, or a pinch
 
 async function start() {
   await cards.reattachAll();
@@ -209,10 +216,7 @@ const handlers = {
     const page = await lastPage(windowId);
     if (page) await browser.tabs.remove(page.id);
   },
-  [MSG.OPEN_URL]: async (m, { windowId }) => {
-    if (isCapturable(m.url)) await browser.tabs.create({ url: m.url, windowId, active: true });
-  },
-  [MSG.SEARCH]: (m) => browser.search.query({ text: m.text, disposition: 'NEW_TAB' }),
+  [MSG.OPEN_PAGE]: (m, { windowId }) => cards.openCard(m, windowId),
   [MSG.SAVE_SETTINGS]: (m) => applySettings(m.settings),
   [MSG.BLOCK_SITE]: async (m) => {
     const settings = await loadSettings();

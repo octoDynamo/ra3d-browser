@@ -8,23 +8,34 @@
   <script type="module" src="canvas.js"></script>
 </head>
 <body>
-  <main id="stage"><div id="world"><div id="links"></div><div id="cards"></div><div id="flip"></div></div></main>
-  <p id="empty" hidden>No pages open. Type an address or a search to go somewhere.</p>
-  <nav id="controls" aria-label="Map">
-    <button id="new-page">New page <kbd>Ctrl K</kbd></button>
+  <main id="stage">
+    <div id="ground"></div>
+    <div id="world"><canvas id="links"></canvas><div id="cards"></div><div id="flip"></div></div>
+  </main>
+  <div id="empty" hidden><strong>ra3d</strong><p>No pages open. Type an address or a search to go somewhere.</p></div>
+  <nav id="dock" aria-label="Map">
+    <button id="new-page" class="main">New page <kbd>Ctrl K</kbd></button>
     <button id="tidy">Tidy up</button>
     <button id="settings-open">Settings</button>
+    <button id="update-open" hidden>Update</button>
   </nav>
+  <div id="scrim"></div>
 
-  <dialog id="palette" aria-label="Command palette" closedby="any">
+  <dialog id="palette" aria-label="Go to a page" closedby="any">
     <form method="dialog">
-      <input id="palette-input" type="text" dir="auto" autocomplete="off" spellcheck="false"
-             placeholder="Address, search, or &gt;close" aria-label="Address, search, or command">
-      <output id="palette-hint"></output>
+      <input id="palette-input" type="text" dir="auto" autocomplete="off" spellcheck="false" autofocus
+             placeholder="A page, an address, or a search" aria-label="A page, an address, or a search"
+             role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="palette-list">
+      <div class="results">
+        <div id="palette-list" role="listbox" aria-label="Where to go"><div class="light" role="presentation"></div></div>
+        <img id="palette-preview" alt="" hidden>
+        <p class="empty" hidden>Type the name of a page, an address, or a search. Type &gt;close to close the last page.</p>
+      </div>
+      <footer aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> choose <kbd>Enter</kbd> go there <kbd>Esc</kbd> back</footer>
     </form>
   </dialog>
 
-  <dialog id="settings" aria-labelledby="settings-title" closedby="any">
+  <dialog id="settings" class="panel" aria-labelledby="settings-title" closedby="any">
     <form method="dialog">
       <h1 id="settings-title">Settings</h1>
       <label for="keep">Pages kept in memory</label>
@@ -35,7 +46,22 @@
       <p>Includes subdomains. Pictures already taken of these sites are deleted.</p>
       <menu>
         <button type="submit" value="cancel" formnovalidate>Cancel</button>
-        <button type="submit" value="save" class="primary">Save</button>
+        <button type="submit" value="save" class="main">Save</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <dialog id="update" class="panel" aria-labelledby="update-title" closedby="any">
+    <form method="dialog">
+      <h1 id="update-title">Time for an update</h1>
+      <p>The engine of this ra3d is from <b id="made"></b>. Newer ones close security holes that are known by now.</p>
+      <ol>
+        <li>Press the Windows key, type <b>Update ra3d</b> and press Enter.</li>
+        <li>Close ra3d when the new window asks you to. It opens again with all your pages.</li>
+      </ol>
+      <menu>
+        <button type="submit" value="later">Remind me in a week</button>
+        <button type="submit" value="ok" class="main">OK</button>
       </menu>
     </form>
   </dialog>
