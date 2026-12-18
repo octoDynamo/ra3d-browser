@@ -1,5 +1,7 @@
 // Uses ra3d the way a person does, with real keys and a real mouse, in a throwaway profile.
-//   npm run e2e            pictures of it land in artifacts/e2e/
+//   npm run e2e                 pictures of it land in artifacts/e2e/
+//   npm run e2e -- --headless   without a window, so it disturbs nobody; but then nothing can
+//                               be said about how smooth it is
 // Most checks here stand for something that was broken once.
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
@@ -11,6 +13,8 @@ import { launch } from './marionette.mjs';
 import { EXE, styleProfile } from './make-browser.mjs';
 
 const SHOTS = 'artifacts/e2e';
+const UNSEEN = process.argv.includes('--headless');
+const OPTIONS = UNSEEN ? ['--headless', '--width', '1536', '--height', '864'] : [];
 // WebDriver's codes for keys that type no character.
 const CTRL = '', SHIFT = '', ALT = '', TAB = '', ENTER = '', ESC = '', RIGHT = '', DELETE = '';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -31,7 +35,9 @@ const server = http.createServer((req, res) => {
     ${req.url.endsWith('popup') ? '<script>open("/999")</script>' : ''}
     ${req.url.endsWith('greedy') ? '<script>addEventListener("keydown", (e) => e.preventDefault(), true)</script>' : ''}
     ${req.url.endsWith('asks') ? '<script>addEventListener("beforeunload", (e) => e.preventDefault())</script>' : ''}
-    ${req.url.endsWith('canvas') ? '<script>const c = document.createElement("canvas"); c.getContext("2d"); c.toDataURL()</script>' : ''}
+    ${req.url.endsWith('icon') ? '<script>Notification.requestPermission()</script>' : ''}
+    ${req.url.endsWith('login') ? '<script>document.cookie = "week=1; max-age=604800"; document.cookie = "session=1"</script>' : ''}
+    ${req.url.endsWith('zooms') ? '<script>addEventListener("wheel", (e) => e.preventDefault(), { passive: false })</script>' : ''}
     <script src="chrome://ra3d/content/window.js" onload="leaked = true"></script>`);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -77,6 +83,14 @@ async function mouse(...steps) {
   await b.send('WebDriver:PerformActions', { actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions }] });
 }
 const click = (place) => mouse(place, 'down', 'up');
+/** Two fingers on a touchpad. Firefox turns that into wheel events with Ctrl that count in pixels. */
+const pinch = ([x, y], way) => b.chrome(`
+  for (let i = 0; i < 10; i++) {
+    window.windowUtils.sendWheelEvent(args[0], args[1], 0, args[2] / 10, 0, WheelEvent.DOM_DELTA_PIXEL, Ci.nsIDOMWindowUtils.MODIFIER_CONTROL, 0, 0, 0);
+    await new Promise((r) => setTimeout(r, 15));
+  }`, x, y, way);
+const scroll = ([x, y], right, down) => b.chrome(
+  'window.windowUtils.sendWheelEvent(args[0], args[1], args[2], args[3], 0, WheelEvent.DOM_DELTA_PIXEL, 0, 0, 0, 0)', x, y, right, down);
 const wheel = ([x, y], lines) => b.chrome(
   `window.windowUtils.sendWheelEvent(args[0], args[1], 0, args[2], 0, WheelEvent.DOM_DELTA_LINE, 0, 0, Math.sign(args[2]), 0)`, x, y, lines);
 
@@ -162,9 +176,13 @@ async function check(name, fn) {
 // --- The checks -----------------------------------------------------------------------
 
 try {
-  b = await launch(EXE, profile);
+  b = await launch(EXE, profile, OPTIONS);
   await until('extension ready', async () => (await tabs()).some((t) => t.url.endsWith('/canvas.html')), 20000);
   await b.chrome('window.maximize()');
+  // What is searched for here must not leave this PC.
+  await b.chrome(`
+    const { SearchService } = ChromeUtils.importESModule('moz-src:///toolkit/components/search/SearchService.sys.mjs');
+    await SearchService.setDefault(await SearchService.addUserEngine({ name: 'Test', url: args[0] }));`, site('900?q={searchTerms}'));
   // Count every request the extension itself makes, for the zero-network rule.
   await b.chrome(`
     window.ra3dRequests = [];
@@ -219,8 +237,8 @@ try {
     await press(ESC); await parked();
   });
   await check('an icon without a question does not', async () => {
-    await open(site('1canvas'));
-    await until('the icon', () => b.chrome(`return document.getElementById('canvas-notification-icon').hasAttribute('showing')`));
+    await open(site('1icon'));
+    await until('the icon', () => b.chrome(`return document.getElementById('web-notifications-notification-icon').hasAttribute('showing')`));
     await sleep(800);
     assert.equal((await toolbar()).out, false);
     await b.chrome('gBrowser.removeCurrentTab()'); await toPage(1);
@@ -242,6 +260,16 @@ try {
     await b.chrome('gBrowser.removeCurrentTab()');
   });
 
+  await check('sites see your own colours, your clock, and exact pictures', async () => {
+    const seen = await inPage(FRONT, `
+      const pen = new OffscreenCanvas(64, 64).getContext('2d');
+      const picture = new ImageData(crypto.getRandomValues(new Uint8ClampedArray(64 * 64 * 4)).map((v, i) => (i % 4 === 3 ? 255 : v)), 64);
+      pen.putImageData(picture, 0, 0);
+      const same = pen.getImageData(0, 0, 64, 64).data.every((v, i) => v === picture.data[i]);
+      return [matchMedia('(prefers-color-scheme: dark)').matches, Intl.DateTimeFormat().resolvedOptions().timeZone, same]`);
+    assert.deepEqual(seen, [await b.chrome(`return matchMedia('(-moz-system-dark-theme)').matches`), Intl.DateTimeFormat().resolvedOptions().timeZone, true]);
+  });
+
   console.log('\nThe map');
   await check('pages opened in a hurry get their cards in order', async () => {
     for (const n of [2, 3]) { await open(site(n)); await sleep(150); }
@@ -261,10 +289,17 @@ try {
   });
   await check('a site can neither block the hotkey nor be touched by it', async () => {
     await open(site('1greedy')); await sleep(800);
-    await click(await middle(FRONT, '#buy')); // Space in Ctrl+Shift+Space would press it again
-    await hotkey(); await until('the map', onMap); await still();
-    assert.equal(await inPage(`(t) => t.linkedBrowser.currentURI.spec.endsWith('greedy')`, 'return bought'), 1);
-    await toPage('1greedy'); await press(CTRL, 'w'); await toPage(3);
+    try {
+      await click(await middle(FRONT, '#buy')); // Space in Ctrl+Shift+Space would press it again
+      await hotkey(); await until('the map', onMap); await still();
+      assert.equal(await inPage(`(t) => t.linkedBrowser.currentURI.spec.endsWith('greedy')`, 'return bought'), 1);
+      await toPage('1greedy'); await press(CTRL, 'w'); await toPage(3);
+    } catch (e) {
+      // This page swallows every key. Left open, it would make the checks after it fail as well.
+      await b.chrome(`gBrowser.removeTab(gBrowser.tabs.find((t) => t.linkedBrowser.currentURI.spec.endsWith('greedy')))`).catch(() => {});
+      await toPage(3).catch(() => {});
+      throw e;
+    }
   });
   await check('nor does it answer a question that is open', async () => {
     await toPage(1); await click(await middle(FRONT, '#ask')); await until('the question', asked); await sleep(1500);
@@ -272,6 +307,55 @@ try {
     await hotkey(); await isAt(1);
     assert.ok(await asked(), 'the hotkey has answered it');
     await press(ESC); await until('it is answered', async () => !(await asked())); await toPage(3);
+  });
+  await check('the button in the corner opens the map', async () => {
+    await mouse([700, 0]); await isOut();
+    const at = await b.chrome(`const r = document.getElementById('ra3d_ra3d_local-BAP').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`);
+    assert.ok(at[0] < 60 && at[0] > 0, `it is at ${at}`);
+    await click(at); await until('the map', onMap); await still();
+    await mouse([700, 500]); await hotkey(); await isAt(3); await parked();
+  });
+  await check('two fingers drawn together open the map, unless the site zooms by itself', async () => {
+    await pinch([700, 400], 60); await until('the map', onMap); await still();
+    await hotkey(); await isAt(3);
+    await pinch([700, 400], -60); await sleep(600); assert.ok(!(await onMap()), 'spreading the fingers did it');
+    await inPage(FRONT, `for (let i = 0; i < 9; i++) document.body.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: 20, bubbles: true }))`);
+    await sleep(600); assert.ok(!(await onMap()), 'a script of the site did it');
+    const magnify = (times) => b.chrome(`gBrowser.selectedBrowser.messageManager.loadFrameScript('data:,content.windowUtils.setResolutionAndScaleTo(' + args[0] + ')', false)`, times);
+    await magnify(2); await sleep(300); await pinch([700, 400], 60); await magnify(1);
+    await sleep(600); assert.ok(!(await onMap()), 'it should have made a magnified page small again');
+    await keys([down(CTRL)]); await pinch([700, 400], 60); await keys([up(CTRL)]);
+    await sleep(600); assert.ok(!(await onMap()), 'with Ctrl held down it means the size of the page');
+    await open(site('1zooms')); await sleep(800);
+    await pinch([700, 400], 60); await sleep(600); assert.ok(!(await onMap()), 'the site used it');
+    await press(CTRL, 'w'); await until('the map', onMap); await still(); await toPage(3);
+  });
+  await check('spreading them on a card goes closer and closer, and into the page', async () => {
+    await toMap(); await sleep(300); // what is left of an old movement is ignored for a moment
+    const at = await onCard(2);
+    const width = () => inMap(`return document.querySelector('.card').getBoundingClientRect().width`);
+    const before = await width();
+    await pinch(at, -40); assert.ok((await width()) > before * 1.3);
+    await pinch(at, -300); await pinch(at, -100); await isAt(2); await still();
+    await toMap(); await press(CTRL, '0'); await sleep(500); assert.ok(Math.abs((await width()) - before) < 1);
+    await toPage(3);
+  });
+  await check('a window that was minimised answers the hotkey', async () => {
+    await toMap(); await b.chrome('window.minimize()'); await sleep(500);
+    await hotkey(); await until('page 3', async () => (await current()) === site(3));
+    await b.chrome('window.restore()'); await sleep(500); await b.chrome('window.maximize()'); await sleep(500);
+    await toMap(); await hotkey(); await isAt(3);
+  });
+  await check('after a change of the window the zoom still ends at the whole map', async () => {
+    const whole = () => inMap(`return [...document.querySelectorAll('.card')].every((card) => {
+      const { left, top, right, bottom } = card.getBoundingClientRect();
+      return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight; })`);
+    await toMap(); await press(CTRL, '0'); await sleep(500); await toPage(3);
+    for (const change of ['window.restore()', 'window.maximize()']) {
+      await b.chrome(change); await sleep(700);
+      await toMap(); await sleep(300); assert.ok(await whole(), `not after ${change}`);
+      await hotkey(); await isAt(3);
+    }
   });
   await check('two quick presses go there and back', async () => {
     await hotkey(); await sleep(90); await hotkey();
@@ -327,6 +411,35 @@ try {
     assert.equal(await b.chrome('return ZoomManager.zoom'), 1);
     assert.ok(Math.abs((await width()) - before) < 1, 'Ctrl+0 shows everything again');
   });
+  await check('a thrown map glides on, stops by itself, and opens nothing', async () => {
+    const x = () => inMap(`return new DOMMatrix(getComputedStyle(document.getElementById('world')).transform).e`);
+    const [left, y] = await inMap(`
+      for (let y = innerHeight - 120; y > 0; y -= 40) for (let x = 60; x < innerWidth - 400; x += 60) {
+        if ([0, 100, 200, 300].every((d) => document.elementFromPoint(x + d, y).id === 'stage')) return [x, y];
+      }`);
+    const start = await x();
+    await mouse([left, y], 'down', [left + 60, y, 40], [left + 150, y, 40], [left + 260, y, 40], 'up');
+    const thrown = await x();
+    await sleep(700); const later = await x();
+    await sleep(2200); const end = await x();
+    assert.ok(thrown >= start + 250, 'it does not follow the mouse');
+    assert.ok(later > thrown + 60, `it stops at once: ${[start, thrown, later, end].map(Math.round)}`);
+    assert.ok(Math.abs((await x()) - end) < 1, 'it never stops');
+    assert.ok(await onMap());
+    await press(CTRL, '0'); await sleep(600); assert.ok(Math.abs((await x()) - start) < 1);
+  });
+  await check('two fingers move the map, a double click on the ground shows everything', async () => {
+    const place = () => inMap(`const { e, f } = new DOMMatrix(getComputedStyle(document.getElementById('world')).transform); return [e, f].map(Math.round)`);
+    const before = await place();
+    await scroll([700, 400], 900, 150); await sleep(100);
+    const ratio = await b.chrome('return devicePixelRatio'); // the test sends real pixels, the map gets CSS pixels
+    const moved = (await place()).map((now, i) => before[i] - now);
+    assert.ok(Math.abs(moved[0] - 900 / ratio) <= 1 && Math.abs(moved[1] - 150 / ratio) <= 1, `moved by ${moved}`);
+    const ground = await inMap(`
+      for (let x = innerWidth - 60; x > 0; x -= 40) if (document.elementFromPoint(x, 300).id === 'stage') return [x, 300];`);
+    await mouse(ground, 'down', 'up', 'down', 'up'); await sleep(700);
+    assert.deepEqual(await place(), before);
+  });
   await check('a click on a card opens its page', async () => {
     await click(await onCard(1)); await isAt(1);
   });
@@ -344,19 +457,19 @@ try {
     await hotkey(); await isAt(2); await mouse(place);
     await hotkey(); await until('the map', onMap); await mouse('down', 'up');
     await until('the palette', async () => (await palette()).open);
-    await press(ESC);
+    await press(ESC); await sleep(600); // long enough for the zoom to be over
+    assert.equal((await palette()).open, false, 'the click has counted twice');
   });
   await check('Ctrl+F finds a page by its title, also outside the view', async () => {
-    const at = await onCard(2);
-    for (let i = 0; i < 8; i++) await wheel(at, -3);
-    await sleep(600);
+    await scroll([700, 400], 2500, 0); await sleep(300);
     const inView = async () => {
       const [[x, y], [width, height]] = [await onCard(1), await inMap('return [innerWidth, innerHeight]')];
       return x > 0 && y > 0 && x < width && y < height;
     };
     assert.equal(await inView(), false);
     await press(CTRL, 'f'); await until('the search field', () => b.chrome(`return document.activeElement.closest('findbar') !== null`));
-    await type('top cl'); await until('the map moves there', inView); // "Top clicked", since the second check await sleep(400); await shot('search');
+    await type('top cl'); await until('the map moves there', inView); // "Top clicked", since the second check
+    await sleep(400); await shot('search');
     await press(ESC); await sleep(400); await press(ENTER); await isAt(1);
     await toMap(); await press(CTRL, '0'); await sleep(500);
   });
@@ -447,7 +560,38 @@ try {
     assert.deepEqual(await palette(), { open: true, text: 'maps' });
     await press(ALT, 'k'); await until('closed by Alt+K', async () => !(await palette()).open);
   });
+  const go = async (text) => {
+    await toMap(); await press(CTRL, 'k'); await until('the palette', async () => (await palette()).open);
+    await type(text); await sleep(200);
+  };
+  await check('the name of an open page leads there, not to the web', async () => {
+    const before = (await pages()).length;
+    await go('page 3'); await shot('palette-name'); await press(ENTER); await isAt(3);
+    await go('3 page'); await press(ENTER); await isAt(3);
+    assert.equal((await pages()).length, before);
+  });
+  await check('so does its address, and it is not opened twice', async () => {
+    const before = (await pages()).length;
+    await go(site(2).replace('http://', '')); await press(ENTER); await isAt(2);
+    assert.equal((await pages()).length, before);
+  });
+  await check('a page you have been to is found again', async () => {
+    assert.equal(await cardOf(5), undefined); // it was closed a moment ago
+    await go('page 5'); await shot('palette-visited'); await press(ENTER); await isAt(5);
+  });
+  await check('anything else is searched for on the web', async () => {
+    await go('wild cats'); await press(ENTER);
+    await until('the search', async () => /\/900\?q=wild(\+|%20)cats$/.test(await current()));
+    assert.equal((await cards()).filter((c) => c.url.includes('/900?')).length, 1);
+    await press(CTRL, 'w'); await until('the map', onMap); await still();
+  });
+  await check('without a word it offers the page before this one', async () => {
+    await toPage(1); await sleep(300); await toPage(2); await sleep(300);
+    await press(ALT, 'k'); await until('the palette', async () => (await palette()).open); await sleep(200);
+    await press(ENTER); await isAt(1);
+  });
   await check('Ctrl+K works on an Arabic keyboard too, where K types ن', async () => {
+    await toMap();
     await b.chrome(`
       const tip = Cc['@mozilla.org/text-input-processor;1'].createInstance(Ci.nsITextInputProcessor);
       tip.beginInputTransactionForTests(window);
@@ -487,6 +631,22 @@ try {
     const folder = join(profile, 'thumbnails');
     assert.ok(!existsSync(folder) || readdirSync(folder).length === 0);
   });
+  await check('the button "Make default" in the settings works', async () => {
+    const shell = (body) => b.chrome(`
+      const { ShellService } = ChromeUtils.importESModule('moz-src:///browser/components/shell/ShellService.sys.mjs');
+      const pane = () => gBrowser.selectedBrowser.contentDocument; ${body}`);
+    assert.equal(typeof (await shell('return ShellService.isDefaultBrowser()')), 'boolean');
+    assert.ok(await shell(`return String(ShellService.setDefaultBrowser).includes('registeredAppUser=ra3d')`), 'it is not ours');
+    await open('about:preferences#home');
+    for (const [chosen, id] of [[true, 'isDefaultPane'], [false, 'isNotDefaultPane']]) {
+      await shell(`ShellService.isDefaultBrowser = () => ${chosen}; gBrowser.reload();`);
+      await until(id, () => shell(`return pane().getElementById('${id}')?.checkVisibility()`));
+    }
+    // The real one would open the settings of Windows.
+    await shell(`ShellService.setDefaultBrowser = async () => void (window.clicked = true); pane().getElementById('setDefaultButton').click();`);
+    assert.ok(await b.chrome('return window.clicked'), 'it does something else');
+    await b.chrome('gBrowser.removeCurrentTab()'); await toPage(3);
+  });
   await check('a website cannot see that this is ra3d', async () => {
     assert.equal(await inPage(`(t) => t.linkedBrowser.currentURI.spec === '${site(3)}'`, 'return typeof leaked'), 'undefined');
   });
@@ -516,23 +676,91 @@ try {
     const others = (await tabs()).filter((t) => !t.url.startsWith('http'));
     assert.equal(others.length, 1, `left behind: ${others.map((t) => t.url)}`);
   });
+  await check('an update that comes while the map is loading leaves nothing behind', async () => {
+    await toPage(3);
+    await b.chrome(`
+      const { AddonManager } = ChromeUtils.importESModule('resource://gre/modules/AddonManager.sys.mjs');
+      const ra3d = await AddonManager.getAddonByID('ra3d@ra3d.local');
+      const opened = new Promise((r) => gBrowser.tabContainer.addEventListener('TabOpen', r, { once: true }));
+      gBrowser.removeTab(gBrowser.tabs.find(${MAP}));
+      gBrowser.selectedTab = gBrowser.tabs.find((t) => t.linkedBrowser.currentURI.spec === args[0]);
+      const { target } = await opened; // a new map; its process is as busy now as after a start
+      target.linkedBrowser.messageManager.loadFrameScript('data:,for (const end = Date.now() + 800; Date.now() < end;);', false);
+      // Stops it and starts it again, as an update does.
+      await ra3d.reload();`, site(7));
+    await toMap(); await press(ESC); await isAt(7);
+    const others = (await tabs()).filter((t) => !t.url.startsWith('http'));
+    assert.deepEqual(others.map((t) => [t.url.split('/').pop(), t.hidden]), [['canvas.html', true]]);
+  });
+
+  await check('after a month it asks for an update, and "later" means a week', async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const build = await b.chrome('return Services.appinfo.appBuildID');
+    const made = Date.UTC(build.slice(0, 4), build.slice(4, 6) - 1, build.slice(6, 8));
+    const asks = async (days) => {
+      await inMap(`window.Date.now = () => ${made + days * day}`);
+      await toPage(3); await toMap(); await sleep(200);
+      return inMap(`return !document.getElementById('update-open').hidden`);
+    };
+    assert.equal(await asks(29), false);
+    assert.equal(await asks(32), true);
+    await click(await middle(MAP, '#update-open'));
+    await until('the explanation', () => inMap(`return document.getElementById('update').open`)); await sleep(300); await shot('update');
+    await click(await middle(MAP, '#update [value=later]')); await sleep(300);
+    assert.equal(await asks(37), false);
+    assert.equal(await asks(40), true);
+    await inMap(`await browser.storage.local.remove('quietUntil'); delete window.Date.now; location.reload()`);
+    await sleep(1000);
+  });
 
   console.log('\nRestart');
-  await toPage(7); await toMap(); await sleep(800);
-  const saved = await cards();
+  // Outside a check a failure would end the whole run. This way the checks below fail, and the count still comes.
+  const saved = await (async () => {
+    for (const n of ['4login', 12, 13]) { await open(site(n)); await sleep(500); }
+    await toPage(12); await toMap(); await sleep(800);
+    return cards();
+  })().catch((e) => console.log(`  (not ready for the restart: ${e.message})`));
   await b.quit(); // on the map, so the page before it has to be the one that comes back
-  b = await launch(EXE, profile);
+  b = await launch(EXE, profile, OPTIONS);
+  await check('the first zoom after a start finds what it draws prepared', async () => {
+    await until('the map', async () => (await tabs()).some((t) => t.url.endsWith('/canvas.html')), 20000);
+    await b.chrome('window.maximize()');
+    await isAt(12);
+    await b.chrome(`// warmUp() in browser/window.js: its corner comes, and goes once it has been drawn
+      const corner = () => document.getElementById('ra3d-warmup');
+      for (let i = 0; i < 100 && !corner(); i++) await new Promise((r) => setTimeout(r, 50));
+      for (let i = 0; i < 200 && corner(); i++) await new Promise((r) => setTimeout(r, 50));
+      await Services.profiler.StartProfiler(1e6, 1, ['nostacksampling'], ['Renderer']);`);
+    await toMap(); await sleep(600);
+    const compiled = await b.chrome(`
+      const profile = await Services.profiler.getProfileDataAsync();
+      await Services.profiler.StopProfiler();
+      const all = (p) => [p, ...(p.processes ?? []).flatMap(all)];
+      return all(profile).flatMap((p) => p.threads).flatMap(({ markers: { schema, data }, stringTable: names }) => data
+        .filter((m) => names[m[schema.name]] === 'compile shader' && m[schema.phase] !== 3)
+        .map((m) => m[schema.data].name).map((name) => (typeof name === 'number' ? names[name] : name)));`);
+    await press(ESC); await isAt(12);
+    // The picture with the lines lies on a layer of its own, which needs one more kind of
+    // "composite". Only a page of an extension can show such a layer, so it is left out.
+    assert.deepEqual(compiled.filter((name) => name !== 'composite'), [], 'compiled during the zoom');
+  });
   await check('every card is back in its place', async () => {
     await until('the map', async () => (await tabs()).some((t) => t.url.endsWith('/canvas.html')), 20000);
     await b.chrome('window.maximize()');
-    await isAt(7); await sleep(3000);
+    await isAt(12); await sleep(3000);
     const now = await cards();
     const place = (list) => Object.fromEntries(list.map((c) => [c.cardId, [c.url, c.x, c.y]]));
+    assert.ok(saved, 'where the cards were before the restart is not known');
     assert.deepEqual(place(now), place(saved));
     assert.ok(now.every((c) => c.tabId !== null), 'a card has lost its page');
     assert.equal((await tabs()).filter((t) => t.url.endsWith('/canvas.html')).length, 1, 'more than one map');
     await toMap(); await shot('after-restart');
-    assert.ok(await hasPicture(7), 'its picture is gone');
+    assert.ok(await hasPicture(12), 'its picture is gone');
+  });
+  await check('you are still logged in', async () => {
+    await toPage(7); // another page of the same site
+    assert.deepEqual((await inPage(FRONT, 'return document.cookie')).split('; ').sort(), ['session=1', 'week=1']);
+    await toMap();
   });
   await check('a card without a tab sleeps, and wakes on a click', async () => {
     await inMap(`
@@ -599,7 +827,7 @@ try {
     // The middle one of three rounds counts: uBlock shares our process and can slow one down.
     const typical = [into, out, wheeled].map((times) => Math.round(times.sort((a, b) => a - b)[1]));
     console.log(`        (longest wait for a frame: ${typical[0]} ms zooming into a page, ${typical[1]} ms out of it, ${typical[2]} ms with the wheel)`);
-    assert.ok(Math.max(...typical) < 100, 'the map is not smooth');
+    assert.ok(UNSEEN || Math.max(...typical) < 100, 'the map is not smooth');
   });
   await check('the extension made no network requests', async () => {
     assert.deepEqual(await b.chrome(`return window.ra3dRequests ?? []`), []);

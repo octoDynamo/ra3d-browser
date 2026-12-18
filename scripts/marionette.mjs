@@ -60,7 +60,8 @@ export async function launch(exe, profile, args = []) {
     /** Runs a function body inside the browser's own window, with full privileges. */
     async chrome(script, ...args) {
       const wrapped = `const done = arguments[arguments.length - 1]; const args = [...arguments].slice(0, -1);
-        (async () => { ${script} })().then((v) => done({ v }), (e) => done({ e: String(e) + e.stack }));`;
+        (async () => { ${script}
+        })().then((v) => done({ v }), (e) => done({ e: e + '\\n' + e.stack }));`;
       const { value } = await send('WebDriver:ExecuteAsyncScript', { script: wrapped, args, newSandbox: true });
       if (value.e) throw new Error(value.e);
       return value.v;
