@@ -2,17 +2,19 @@
 // omni.ja and a <script> tag for it into browser.xhtml, so it runs in every window with the
 // rights of Firefox's own interface code. It does what an extension cannot:
 //
-//   toolbar()  slides the toolbar in from the top edge and moves the page down with it,
-//              so that nothing on the page is ever covered
-//   map()      gives the map tab the special place Firefox has for its "Firefox View" tab
-//   hotkeys()  keeps ra3d's hotkeys away from the page
-//   signs()    shows that a page is loading, or that one opened in the background
-//   warmUp()   gets the graphics driver ready for the first zoom
+//   toolbar()   slides the toolbar in from the top edge and moves the page down with it,
+//               so that nothing on the page is ever covered
+//   map()       gives the map tab the special place Firefox has for its "Firefox View" tab
+//   hotkeys()   keeps ra3d's hotkeys away from the page
+//   mouse()     leads to the map without a keyboard: a button, and a pinch on the touchpad
+//   signs()     shows that a page is loading, or that one opened in the background
+//   asDefault() makes the button "Make default" in the settings work
+//   warmUp()    gets the graphics driver ready for the first zoom
 //
 // userChrome.css hides things only while the root element has the ra3d attribute. If
 // toolbar() ever breaks after a LibreWolf update, the attribute goes away and the normal
 // toolbar comes back, so the browser stays usable.
-/* global gBrowser, gNavToolbox, gURLBar, gInitialPages, FirefoxViewHandler, ctrlTab, WebExtensionPolicy */
+/* global gBrowser, gNavToolbox, gURLBar, gInitialPages, CustomizableUI, FirefoxViewHandler, ctrlTab, WebExtensionPolicy */
 'use strict';
 
 {
@@ -137,7 +139,8 @@
   // while selected, typed addresses open beside it instead of replacing it, and it is not
   // saved with the session. That tab is FirefoxViewHandler.tab; ra3d puts the map there.
   function map() {
-    const mapUrl = () => WebExtensionPolicy.getByID(ID)?.getURL('canvas.html');
+    let address; // remembered, because ra3d itself is gone for a moment while it is updated
+    const mapUrl = () => (address ??= WebExtensionPolicy.getByID(ID)?.getURL('canvas.html'));
     let mapTab = null;
     let page = null; // the page shown last
 
@@ -145,12 +148,18 @@
       if (mapTab || tab.closing) return;
       mapTab = tab;
       FirefoxViewHandler.tab = tab;
-      gInitialPages.push(mapUrl()); // the address bar stays empty on the map
+      if (!gInitialPages.includes(address)) gInitialPages.push(address); // the address bar stays empty on the map
       if (!tab.selected) gBrowser.hideTab(tab);
       mark();
     }
     const mark = () => root.toggleAttribute('ra3d-map', mapTab !== null && mapTab.selected);
 
+    const { addTab } = gBrowser;
+    gBrowser.addTab = function (url, ...rest) {
+      const tab = addTab.call(this, url, ...rest);
+      if (url && url === mapUrl()) adopt(tab); // before it has loaded: that can take a while
+      return tab;
+    };
     gBrowser.addTabsProgressListener({
       onLocationChange(browser, progress, _request, uri) {
         if (progress.isTopLevel && uri.spec === mapUrl()) adopt(gBrowser.getTabForBrowser(browser));
@@ -165,6 +174,12 @@
       if (target === page) page = null;
       if (target === mapTab) mapTab = FirefoxViewHandler.tab = null;
     });
+    // Firefox leaves the map out when it saves the session, but counts it when it notes which
+    // page is in front: after a restart that would be the page next to it. So the map stays at
+    // the end of the row, behind every page that opens (once Firefox is done with opening it).
+    gBrowser.tabContainer.addEventListener('TabOpen', () => setTimeout(() => {
+      if (mapTab && !mapTab.closing) gBrowser.moveTabToEnd(mapTab);
+    }));
 
     // Closing a page leads to the map...
     const { _findTabToBlurTo, removeTab, removeCurrentTab } = gBrowser;
@@ -224,16 +239,21 @@
     Services.obs.addObserver(onQuit, 'quit-application-requested');
     addEventListener('unload', () => Services.obs.removeObserver(onQuit, 'quit-application-requested'), { once: true });
 
-    // All extensions share one process. When it crashes, a dead tab is left where the map was.
-    // Without that tab, ra3d makes a new map as soon as one is needed.
+    // Without its tab, ra3d makes a new map as soon as one is needed. Two things can leave a tab
+    // that is dead: all extensions share one process, and it can crash...
+    const drop = () => {
+      leaveMap();
+      if (mapTab) gBrowser.removeTab(mapTab);
+    };
     addEventListener('oop-browser-crashed', ({ originalTarget }) => {
-      const dead = mapTab;
-      if (originalTarget !== dead?.linkedBrowser) return;
-      setTimeout(() => { // once Firefox is done with it
-        leaveMap();
-        gBrowser.removeTab(dead);
-      });
+      if (mapTab && originalTarget === mapTab.linkedBrowser) setTimeout(drop); // once Firefox is done with it
     });
+    // ...and an update stops the old ra3d. Firefox then closes its pages, but overlooks a map
+    // that is still loading.
+    const { apiManager } = ChromeUtils.importESModule('resource://gre/modules/ExtensionParent.sys.mjs').ExtensionParent;
+    const onStop = (_event, { id }) => void (id === ID && drop());
+    apiManager.on('shutdown', onStop);
+    addEventListener('unload', () => apiManager.off('shutdown', onStop), { once: true });
   }
 
   // --- Hotkeys -----------------------------------------------------------------------
@@ -284,6 +304,34 @@
     }, true);
   }
 
+  // --- To the map without a keyboard ----------------------------------------------------
+
+  const BUTTON = 'ra3d_ra3d_local-browser-action'; // Firefox's name for the button of our extension
+
+  function mouse() {
+    // The button belongs at the left end of the toolbar, where the mouse finds it without
+    // looking. Only once: whoever moves it or takes it away has a reason.
+    const placed = 'ra3d.button.placed';
+    if (!Services.prefs.getBoolPref(placed, false)) {
+      CustomizableUI.addWidgetToArea(BUTTON, CustomizableUI.AREA_NAVBAR, 0);
+      Services.prefs.setBoolPref(placed, true);
+    }
+
+    // A pinch and scrolling with Ctrl look the same to a page, but the second one means its size.
+    let ctrl = false;
+    for (const type of ['keydown', 'keyup']) {
+      addEventListener(type, (event) => (ctrl = event.ctrlKey), { capture: true, mozSystemGroup: true });
+    }
+    addEventListener('deactivate', () => (ctrl = false));
+    const { ExtensionParent } = ChromeUtils.importESModule('resource://gre/modules/ExtensionParent.sys.mjs');
+    addEventListener('ra3d-pinch', () => {
+      if (ctrl || gBrowser.selectedTab === FirefoxViewHandler.tab) return;
+      const { extension } = WebExtensionPolicy.getByID(ID);
+      ExtensionParent.apiManager.global.browserActionFor(extension)?.triggerAction(window);
+    });
+    ChromeUtils.importESModule('chrome://ra3d/content/pinch.sys.mjs').register();
+  }
+
   // --- Signs of life ---------------------------------------------------------------
 
   // Without a tab bar nothing else says that a click worked.
@@ -307,7 +355,8 @@
     gBrowser.tabContainer.addEventListener('TabSelect', answered);
     // The map can be late when another extension keeps their common process busy.
     addEventListener('command', ({ target }) => {
-      if (target.parentNode?.id !== KEYS || gBrowser.selectedTab === FirefoxViewHandler.tab) return;
+      const ours = target.parentNode?.id === KEYS || target.closest('[data-extensionid]')?.dataset.extensionid === ID;
+      if (!ours || gBrowser.selectedTab === FirefoxViewHandler.tab) return;
       clearTimeout(called);
       called = setTimeout(() => {
         root.toggleAttribute('ra3d-loading', true);
@@ -320,9 +369,11 @@
 
     let timer = 0;
     gBrowser.tabContainer.addEventListener('TabOpen', ({ target: tab }) => {
-      // Wait a moment: many pages open in the background and come forward at once.
+      // Wait a moment: many pages open in the background and come forward at once. On the map
+      // the new card says it.
       setTimeout(() => {
-        const quiet = tab.closing || tab.selected || tab.hidden || tab.hasAttribute('pending');
+        const quiet = tab.closing || tab.selected || tab.hidden || tab.hasAttribute('pending') ||
+          gBrowser.selectedTab === FirefoxViewHandler.tab;
         if (quiet || Services.focus.activeWindow !== window) return;
         toast.textContent = 'Opened in the background';
         toast.toggleAttribute('shown', true);
@@ -332,13 +383,30 @@
     });
   }
 
+  // --- The default browser --------------------------------------------------------------
+
+  // Firefox looks for entries in Windows that only its own installer makes. Without them its
+  // button "Make default" does nothing, and it would never notice that ra3d has been chosen. Only
+  // the person can choose, so the button opens the settings of Windows at the page about ra3d.
+  function asDefault() {
+    const { ShellService } = ChromeUtils.importESModule('moz-src:///browser/components/shell/ShellService.sys.mjs');
+    const programs = Cc['@mozilla.org/uriloader/external-protocol-service;1'].getService(Ci.nsIExternalProtocolService);
+    ShellService.isDefaultBrowser = () => programs.isCurrentAppOSDefaultForProtocol('https');
+    ShellService.setDefaultBrowser = async () => {
+      const settings = programs.getProtocolHandlerInfo('ms-settings');
+      settings.preferredAction = Ci.nsIHandlerInfo.useSystemDefault;
+      settings.launchWithURI(Services.io.newURI('ms-settings:defaultapps?registeredAppUser=ra3d'), null);
+    };
+  }
+
   // --- Warming up --------------------------------------------------------------------
 
   // The graphics driver compiles each kind of drawing when it is first used. For the map that
-  // would be during the first zoom, which then freezes for a sixth of a second. So shortly
-  // after the start, cards with the same ingredients are drawn in a corner of 4 by 4 pixels:
-  // small, large and zooming, each on a solid and on a see-through ground. Firefox draws the
-  // text of every one of these in a different way.
+  // would be during the first zoom, which then freezes for a quarter of a second. So shortly
+  // after the start, the same ingredients are drawn in a corner of 4 by 4 pixels: the grid of the
+  // ground, a line, and cards with a glow, two round boxes in each other, a picture and words.
+  // The cards are small, large and zooming, each on a solid and on a see-through ground. Firefox
+  // draws the text of every one of these in a different way.
   function warmUp() {
     const add = (parent, tag, name = '') => {
       const el = document.createElement(tag);
@@ -350,15 +418,26 @@
     box.id = 'ra3d-warmup';
     for (const ground of ['solid', 'see-through']) {
       const group = add(box, 'div', ground);
+      add(group, 'div', 'grid');
+      const line = add(group, 'canvas').getContext('2d');
+      line.strokeStyle = '#25e6ff';
+      line.bezierCurveTo(0, 0, 9, 2, 20, 20);
+      line.stroke();
       for (const size of ['small', 'large', 'zooming']) {
-        const card = add(group, 'p', size);
-        add(card, 'img').src = 'chrome://branding/content/icon32.png';
-        card.append('ra3d');
+        const face = add(add(group, 'p', size), 'span');
+        add(face, 'img').src = 'chrome://branding/content/icon32.png';
+        face.append('ra3d');
       }
     }
     requestIdleCallback(() => {
+      const before = window.windowUtils.lastTransactionId;
       document.body.append(box);
-      setTimeout(() => box.remove(), 600);
+      // Drawing it takes as long as the driver needs. Taken away too early, it would be for nothing.
+      addEventListener('MozAfterPaint', function drawn({ transactionId }) {
+        if (transactionId <= before) return;
+        removeEventListener('MozAfterPaint', drawn);
+        setTimeout(() => box.remove(), 600);
+      });
     }, { timeout: 3000 });
   }
 
@@ -368,8 +447,8 @@
   if (window.toolbar.visible) {
     root.setAttribute('ra3d', ''); // before the first paint, or the toolbar would flash
     addEventListener('load', () => {
-      for (const part of [toolbar, map, hotkeys, signs, warmUp]) {
-        if (part === map && root.hasAttribute('privatebrowsingmode')) continue; // no map there
+      for (const part of [toolbar, map, hotkeys, mouse, signs, asDefault, warmUp]) {
+        if ([map, mouse].includes(part) && root.hasAttribute('privatebrowsingmode')) continue; // no map there
         try {
           part();
         } catch (error) {

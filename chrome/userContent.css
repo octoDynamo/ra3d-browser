@@ -1,0 +1,34 @@
+/* Firefox's own pages (a new tab, the settings, error pages) in the colours of the map, see
+ * src/canvas/canvas.css. No website ever gets any of this. about:blank and about:srcdoc are left
+ * out because websites use them for their frames, and the reading view because it offers colours
+ * of its own. */
+@-moz-document regexp("about:(?!blank|srcdoc|reader).*") {
+  :root {
+    color-scheme: dark !important;
+    --background-color-canvas: #07060f !important;
+    --background-color-box: #100d20 !important;
+    --background-color-box-info: #1d1939 !important;
+    --card-background-color: #100d20 !important;
+    --border-color: #3a3368 !important;
+    --border-color-interactive: #6a61a8 !important;
+    --text-color: #f3f1ff !important;
+    --color-accent-primary: #ff3dbe !important;
+    --color-accent-primary-hover: #ff6bcd !important;
+    --color-accent-primary-active: #ff94da !important;
+    --focus-outline-color: #ff3dbe !important;
+    --link-color: #25e6ff !important;
+    --link-color-hover: #8df3ff !important;
+    --link-color-active: #8df3ff !important;
+  }
+}
+
+/* The soft light of the map behind a new tab. */
+@-moz-document regexp("about:(newtab|home|privatebrowsing).*") {
+  body {
+    background:
+      radial-gradient(60vw 55vh at 8% 0%, #7c5cff2b, transparent),
+      radial-gradient(45vw 45vh at 92% 0%, #ff2fb91a, transparent),
+      radial-gradient(65vw 60vh at 100% 100%, #00e5ff1a, transparent),
+      #07060f !important;
+  }
+}

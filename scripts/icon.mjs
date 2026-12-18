@@ -1,9 +1,11 @@
 // Draws the ra3d icon (browser/icon.svg) as PNG and ICO without an image library.
 import { deflateSync, crc32 } from 'node:zlib';
 
-const BOLT = [[37, 8], [16, 36], [29, 36], [26, 56], [48, 27], [34, 27]]; // same points as icon.svg
-const GROUND = [0x14, 0x16, 0x1b];
-const YELLOW = [0xff, 0xc8, 0x3d];
+// The same points and colours as in icon.svg.
+const BOLT = [[37, 8], [16, 36], [29, 36], [26, 56], [48, 27], [34, 27]];
+const GROUND = [0x0b, 0x09, 0x18];
+const TUBE = [[0x25, 0xe6, 0xff], [0xa0, 0x6b, 0xff], [0xff, 0x3d, 0xbe]]; // from top to bottom
+const GLOW = 5.5; // how far the light reaches
 const SAMPLES = 4; // 4x4 samples per pixel for smooth edges
 
 function inBolt(x, y) {
@@ -13,6 +15,21 @@ function inBolt(x, y) {
     if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
   }
   return inside;
+}
+/** How far a point is from the edge of the bolt. */
+function toBolt(x, y) {
+  return Math.min(...BOLT.map(([x1, y1], i) => {
+    const [x2, y2] = BOLT[(i + 1) % BOLT.length];
+    const along = ((x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)) / ((x2 - x1) ** 2 + (y2 - y1) ** 2);
+    const t = Math.min(1, Math.max(0, along));
+    return Math.hypot(x - x1 - t * (x2 - x1), y - y1 - t * (y2 - y1));
+  }));
+}
+/** The colour of the tube at this height. */
+function light(y) {
+  const at = Math.min(1.999, Math.max(0, (y - 8) / 24));
+  const [from, to] = TUBE.slice(Math.floor(at));
+  return from.map((value, c) => value + (to[c] - value) * (at % 1));
 }
 function inSquare(x, y, r = 14) {
   const dx = Math.max(r - x, x - (64 - r), 0);
@@ -41,8 +58,11 @@ export function png(size) {
         if (inBolt(x, y)) bolt++;
       }
       const at = py * (size * 4 + 1) + 1 + px * 4;
-      const mix = cover ? bolt / cover : 0;
-      for (let c = 0; c < 3; c++) rows[at + c] = Math.round(GROUND[c] * (1 - mix) + YELLOW[c] * mix);
+      const [x, y] = [((px + 0.5) * 64) / size, ((py + 0.5) * 64) / size];
+      const glow = 0.5 * Math.exp(-((toBolt(x, y) / GLOW) ** 1.5));
+      const mix = cover ? Math.max(bolt / cover, glow) : 0;
+      const color = light(y);
+      for (let c = 0; c < 3; c++) rows[at + c] = Math.round(GROUND[c] * (1 - mix) + color[c] * mix);
       rows[at + 3] = Math.round((255 * cover) / SAMPLES ** 2);
     }
   }

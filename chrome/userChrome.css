@@ -4,8 +4,56 @@
  * Every rule needs the ra3d attribute, which that script sets too. If the script fails, the
  * normal toolbar stays, so there is always a way to use the browser. */
 
+:root[ra3d] {
+  /* The colours of the map, see src/canvas/canvas.css. */
+  --ra3d-night: #07060f;
+  --ra3d-panel: #100d20;
+  --ra3d-raised: #1d1939;
+  --ra3d-edge: #3a3368;
+  --ra3d-text: #f3f1ff;
+  --ra3d-muted: #c4bfee;
+  --ra3d-cyan: #25e6ff;
+  --ra3d-violet: #a06bff;
+  --ra3d-pink: #ff3dbe;
+  --ra3d-chosen: color-mix(in srgb, var(--ra3d-pink) 24%, var(--ra3d-panel)); /* the row that Enter would open */
+  --ra3d-tube: linear-gradient(100deg, var(--ra3d-cyan), var(--ra3d-violet) 50%, var(--ra3d-pink));
+  /* A copy of SPRING in src/canvas/motion.js. */
+  --ra3d-spring: linear(0, 0.062, 0.191, 0.337, 0.475, 0.594, 0.692, 0.769, 0.829, 0.874, 0.908, 0.934, 0.952, 0.966, 0.976, 0.983, 0.988, 0.991, 0.994, 0.996, 0.997, 0.998, 0.999, 0.999, 0.999, 1);
+
+  /* Firefox draws its toolbar, panels and menus with these. */
+  color-scheme: dark !important;
+  --toolbox-background-color: var(--ra3d-night) !important;
+  --toolbox-background-color-inactive: var(--ra3d-night) !important;
+  --toolbox-background-image: none !important;
+  --toolbox-text-color: var(--ra3d-text) !important;
+  --toolbox-text-color-inactive: var(--ra3d-muted) !important;
+  --toolbar-background-color: var(--ra3d-panel) !important;
+  --toolbar-text-color: var(--ra3d-text) !important;
+  --toolbar-field-background-color: var(--ra3d-raised) !important;
+  --toolbar-field-background-color-focus: var(--ra3d-panel) !important;
+  --toolbar-field-text-color: var(--ra3d-text) !important;
+  --toolbar-field-text-color-focus: var(--ra3d-text) !important;
+  --toolbar-field-border-color-focus: var(--ra3d-pink) !important;
+  --toolbarbutton-icon-fill: var(--ra3d-muted) !important;
+  --toolbarbutton-icon-fill-attention: var(--ra3d-cyan) !important;
+  --toolbarbutton-background-color-hover: var(--ra3d-raised) !important;
+  --toolbarbutton-background-color-active: var(--ra3d-edge) !important;
+  --chrome-content-separator-color: transparent !important;
+  --panel-background-color: var(--ra3d-panel) !important;
+  --panel-text-color: var(--ra3d-text) !important;
+  --panel-border-color: var(--ra3d-edge) !important;
+  --panel-separator-color: var(--ra3d-edge) !important;
+  --popup-background-color: var(--ra3d-panel) !important; /* also the box around a question */
+  --popup-border-color: var(--ra3d-edge) !important;
+  --color-accent-primary: var(--ra3d-pink) !important;
+  --color-accent-primary-hover: #ff6bcd !important;
+  --color-accent-primary-active: #ff94da !important;
+  --focus-outline-color: var(--ra3d-pink) !important;
+  --link-color: var(--ra3d-cyan) !important;
+}
+
 :root[ra3d]:not([customizing]) {
-  --ra3d-slide: transform 160ms cubic-bezier(0.2, 0, 0, 1);
+  --ra3d-slide: transform 260ms var(--ra3d-spring);
 
   /* Moved, never display:none, because an address bar that is not there cannot take focus. */
   #navigator-toolbox {
@@ -15,9 +63,21 @@
     margin-top: 0 !important;
     transform: translateY(-100%);
     transition: var(--ra3d-slide);
-    /* The theme's own background can be see-through; put a solid one under it. */
-    background-color: ActiveCaption !important;
-    background-image: var(--toolbox-background-image, none), image(var(--toolbox-background-color, transparent)) !important;
+    border: 0 !important;
+  }
+  /* A neon tube along its lower edge. Only while it is out, or it would shine onto the page. */
+  #navigator-toolbox::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0 0;
+    height: 1.5px;
+    background: var(--ra3d-tube);
+    box-shadow: 0 0 14px var(--ra3d-violet);
+    opacity: 0;
+    transition: opacity 160ms;
+  }
+  &[ra3d-toolbar] #navigator-toolbox::after {
+    opacity: 1;
   }
   #browser {
     transition: var(--ra3d-slide);
@@ -68,6 +128,22 @@
     }
   }
 
+  /* The list under the address bar: the chosen row is lit as in the palette. */
+  #urlbar {
+    --urlbarview-background-color-hover: var(--ra3d-raised) !important;
+    --urlbarview-background-color-selected: var(--ra3d-chosen) !important;
+    --urlbarview-text-color-selected: #fff !important;
+  }
+  #urlbar[open] > .urlbar-background {
+    outline: 1px solid var(--ra3d-edge);
+    box-shadow: 0 0 34px -8px var(--ra3d-violet), 0 12px 40px #0009 !important;
+  }
+
+  /* The button that leads to the map: the first thing in the corner, so the mouse cannot miss it. */
+  #ra3d_ra3d_local-BAP .toolbarbutton-icon {
+    filter: drop-shadow(0 0 5px #a06bffcc);
+  }
+
   /* "Extension (ra3d)" says nothing useful on the map, and the address of the link that the
    * mouse was on would cover the map's buttons. */
   &[ra3d-map] :is(#identity-box, #statuspanel) {
@@ -88,6 +164,55 @@
   }
 }
 
+/* Windows of their own: the menus of a right click, the list of saved logins, Ctrl+Tab and
+ * tooltips. Firefox gives each of them its own colours. The list of a <select> on a page
+ * (#ContentSelectDropdown) keeps the colours of its website. */
+:root[ra3d] {
+  :is(menupopup:not(#ContentSelectDropdown > *), #PopupAutoComplete, #ctrlTab-panel) {
+    color-scheme: dark !important;
+    --panel-background-color: var(--ra3d-panel) !important;
+    --panel-text-color: var(--ra3d-text) !important;
+    --panel-border-color: var(--ra3d-edge) !important;
+    --panel-border-radius: 12px !important;
+    --menuitem-border-radius: 7px !important;
+
+    :is(menu, menuitem)[_moz-menuactive]:not([disabled]) {
+      background-color: var(--ra3d-chosen) !important;
+      color: #fff !important;
+    }
+  }
+
+  .ctrlTab-preview:focus > .ctrlTab-preview-inner,
+  #ctrlTab-showAll:focus {
+    background-color: var(--ra3d-chosen) !important;
+    border-color: var(--ra3d-pink) !important;
+    box-shadow: 0 0 18px -4px var(--ra3d-pink);
+  }
+
+  tooltip {
+    padding: 4px 9px !important;
+    border-color: var(--ra3d-edge) !important;
+    border-radius: 7px !important;
+    background-color: var(--ra3d-panel) !important;
+    color: var(--ra3d-text) !important;
+  }
+}
+
+/* A question from a website or from Firefox ("Leave this page?", a password) is a document of its
+ * own, inside a box of the window. The box has the colours above, its content these. */
+@-moz-document url("chrome://global/content/commonDialog.xhtml") {
+  :root {
+    color-scheme: dark !important;
+    --background-color-canvas: #100d20 !important;
+    --background-color-box: #100d20 !important;
+    --text-color: #f3f1ff !important;
+    --color-accent-primary: #ff3dbe !important;
+    --color-accent-primary-hover: #ff6bcd !important;
+    --color-accent-primary-active: #ff94da !important;
+    --focus-outline-color: #ff3dbe !important;
+  }
+}
+
 #ra3d-loading,
 #ra3d-toast {
   position: fixed;
@@ -98,8 +223,9 @@
 /* Runs quickly to most of the width, then waits there for the page. */
 #ra3d-loading {
   inset: 0 0 auto 0;
-  height: 2px;
-  background: #ffc83d;
+  height: 2.5px;
+  background: var(--ra3d-tube);
+  box-shadow: 0 0 12px var(--ra3d-pink);
   transform-origin: 0 0;
   transform: scaleX(0);
   opacity: 0;
@@ -114,15 +240,16 @@
 
 #ra3d-toast {
   inset: auto auto 24px 50%;
-  padding: 8px 16px;
-  border-radius: 8px;
-  background: #20242c;
-  color: #e8eaee;
-  font: 14px/1.4 system-ui, sans-serif;
-  box-shadow: 0 0 0 1px #343a45, 0 4px 16px #0006;
-  transform: translate(-50%, 8px);
+  padding: 9px 20px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: linear-gradient(var(--ra3d-panel), var(--ra3d-panel)) padding-box, var(--ra3d-tube) border-box;
+  color: var(--ra3d-text);
+  font: 15px/1.4 Bahnschrift, system-ui, sans-serif;
+  box-shadow: 0 0 34px -8px var(--ra3d-violet), 0 12px 40px #0009;
+  transform: translate(-50%, 16px);
   opacity: 0;
-  transition: opacity 160ms, transform 160ms cubic-bezier(0.2, 0, 0, 1);
+  transition: opacity 160ms, transform 320ms var(--ra3d-spring);
 
   &[shown] {
     transform: translate(-50%, 0);
@@ -139,23 +266,47 @@
   width: 4px;
   height: 4px;
   overflow: hidden;
-  background: #20242c;
+  background: #100d20;
   pointer-events: none;
 
   .see-through {
     opacity: 0.99;
   }
+  .grid {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 60px;
+    height: 60px;
+    transform: scale(1.7);
+    will-change: transform;
+    background: url("chrome://branding/content/icon32.png") 0 0 / 8px 8px;
+    image-rendering: smooth;
+  }
+  canvas {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 60px;
+    height: 30px;
+    image-rendering: smooth;
+  }
   p {
     position: absolute;
     inset: 0 auto auto 0;
     margin: 0;
-    overflow: hidden;
     transform: scale(0.9);
     transform-origin: 0 0;
+    border: 0.5px solid #3a3368;
     border-radius: 4px;
-    background: #20242c;
-    box-shadow: 0 0 0 1px #343a45;
-    color: #343a45;
+    background: #1a1633;
+    box-shadow: 0 0 22px -3px #1a1633;
+  }
+  span {
+    display: block;
+    margin: 1.5px;
+    overflow: hidden;
+    border-radius: 2.5px;
+    background: #100d20;
+    color: #1a1633;
     font: 20px/10px system-ui, sans-serif;
     text-indent: -4px;
   }
@@ -164,7 +315,7 @@
   }
   .zooming {
     will-change: transform;
-    animation: ra3d-warmup 300ms both;
+    animation: ra3d-warmup 300ms infinite alternate; /* never over before it has been drawn */
   }
   img {
     position: absolute;
@@ -172,11 +323,15 @@
     width: 40px;
     height: 20px;
     object-fit: cover;
+    image-rendering: smooth;
+  }
+  .small img {
+    filter: drop-shadow(0 0 5px #a06bff); /* as the button that leads to the map */
   }
 }
 @keyframes ra3d-warmup {
   from {
-    transform: scale(6);
+    transform: scale(1); /* not larger, or the letter would lie outside the corner */
   }
   to {
     transform: scale(0.9);
